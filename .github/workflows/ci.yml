@@ -183,3 +183,47 @@ jobs:
           name: fuzz-artifacts
           path: crates/pqbox-core/fuzz/artifacts/
           retention-days: 14
+
+  perf:
+    name: Instruction counts (gungraun, against the base branch)
+    # Pull requests only: compares the pull request with its base. Skipped on main, which counts
+    # as passing for the required checks.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GUNGRAUN: 0.20.1
+      BENCH: crates/pqbox-core/benches/instructions.rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: gungraun-runner@${{ env.GUNGRAUN }}
+      # Callgrind instruction counts are deterministic (the benchmarks seed their RNG), so the
+      # base branch and the pull request are measured one after the other on the same runner.
+      - name: Measure the base branch
+        id: base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git checkout --quiet --detach "$BASE_SHA"
+          if [ -f "$BENCH" ]; then
+            cargo bench --locked -p pqbox --bench instructions -- --save-baseline=base
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::the base branch has no instruction benchmarks yet; nothing to compare with"
+          fi
+          git checkout --quiet --detach "$GITHUB_SHA"
+      # Fails (exit code 3) if any benchmark runs more than 10% more instructions than on the base.
+      - name: Measure the pull request and compare
+        env:
+          COMPARE: ${{ steps.base.outputs.found == 'true' && '--baseline=base --callgrind-limits=ir=10%' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # $COMPARE holds several arguments
+          cargo bench --locked -p pqbox --bench instructions -- $COMPARE
