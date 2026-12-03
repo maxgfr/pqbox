@@ -15,6 +15,6 @@ fuzz_target!(|data: &[u8]| {
     let key = [*first; 32];
     let mut rng = UnwrapErr(getrandom::SysRng);
     let ct = aead::encrypt(alg, &key, msg, msg, &mut rng).unwrap();
-    assert_eq!(aead::decrypt(&key, &ct, msg).unwrap(), msg);
+    assert_eq!(&*aead::decrypt(&key, &ct, msg).unwrap(), msg);
     assert!(aead::decrypt(&key, &ct, &[msg, b"x"].concat()).is_err());
 });

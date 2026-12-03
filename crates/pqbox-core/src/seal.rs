@@ -54,12 +54,12 @@ pub fn seal<R: Rng + ?Sized>(recipient: &PublicKey, plaintext: &[u8], rng: &mut 
     Ok([&header[..], ct.as_raw(), &nonce, &body].concat())
 }
 
-/// Opens a box sealed to `recipient`'s public key.
+/// Opens a box sealed to `recipient`'s public key. The plaintext is zeroized when dropped.
 ///
 /// # Errors
 /// Header errors, [`Error::SuiteMismatch`] for a box of another suite, [`Error::InvalidLength`],
 /// or [`Error::Decrypt`] for a tampered box or a box sealed to another key.
-pub fn open(recipient: &SecretKey, sealed: &[u8]) -> Result<Vec<u8>> {
+pub fn open(recipient: &SecretKey, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     let (h, body) = format::expect(sealed, Kind::SealedBox)?;
     if h.version != VERSION_2 {
         return Err(Error::UnsupportedVersion(h.version));
@@ -97,7 +97,7 @@ mod tests {
                 let msg = vec![0x5a; len];
                 let sealed = seal(sk.public_key(), &msg, &mut rng).unwrap();
                 assert_eq!(sealed.len(), msg.len() + overhead(suite));
-                assert_eq!(open(&sk, &sealed).unwrap(), msg);
+                assert_eq!(*open(&sk, &sealed).unwrap(), msg);
             }
         }
     }

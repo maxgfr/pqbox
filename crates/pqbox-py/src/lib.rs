@@ -8,6 +8,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt};
 use rand_core::UnwrapErr;
+use zeroize::Zeroizing;
 
 create_exception!(
     pqbox,
@@ -31,6 +32,12 @@ fn err(e: Error) -> PyErr {
 
 fn bytes<'py>(py: Python<'py>, b: &[u8]) -> Bound<'py, PyBytes> {
     PyBytes::new(py, b)
+}
+
+/// A copy of secret input (a secret key, a password, a plaintext), made so the work can run
+/// without the GIL, and wiped when dropped. The Python object itself cannot be wiped.
+fn secret(b: &[u8]) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(b.to_vec())
 }
 
 /// A non-negative integer argument of at most `max`. Any Python `int` is accepted: a negative or
@@ -58,11 +65,12 @@ enum Password {
 }
 
 impl Password {
-    fn into_bytes(self) -> Vec<u8> {
-        match self {
+    /// The password bytes, wiped when dropped (a `str` is moved, not copied).
+    fn into_bytes(self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(match self {
             Self::Bytes(b) => b,
             Self::Text(s) => s.into_bytes(),
-        }
+        })
     }
 }
 
@@ -94,7 +102,7 @@ fn kem_encapsulate<'py>(py: Python<'py>, public_key: &[u8]) -> PyResult<(Bound<'
 
 #[pyfunction]
 fn kem_decapsulate<'py>(py: Python<'py>, secret_key: &[u8], ciphertext: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, ct) = (secret_key.to_vec(), ciphertext.to_vec());
+    let (sk, ct) = (secret(secret_key), ciphertext.to_vec());
     let ss = py
         .detach(|| {
             let sk = kem::SecretKey::from_bytes(&sk)?;
@@ -119,7 +127,7 @@ fn sign_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyByte
 
 #[pyfunction(name = "sign")]
 fn sign_message<'py>(py: Python<'py>, secret_key: &[u8], message: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, msg) = (secret_key.to_vec(), message.to_vec());
+    let (sk, msg) = (secret(secret_key), message.to_vec());
     let sig = py
         .detach(|| sign::SecretKey::from_bytes(&sk)?.sign(&msg, &mut rng()))
         .map_err(err)?;
@@ -142,7 +150,7 @@ fn verify(py: Python<'_>, public_key: &[u8], message: &[u8], signature: &[u8]) -
 
 #[pyfunction]
 fn seal<'py>(py: Python<'py>, public_key: &[u8], plaintext: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (pk, pt) = (public_key.to_vec(), plaintext.to_vec());
+    let (pk, pt) = (public_key.to_vec(), secret(plaintext));
     let out = py
         .detach(|| pqbox::seal(&kem::PublicKey::from_bytes(&pk)?, &pt, &mut rng()))
         .map_err(err)?;
@@ -151,7 +159,7 @@ fn seal<'py>(py: Python<'py>, public_key: &[u8], plaintext: &[u8]) -> PyResult<B
 
 #[pyfunction]
 fn open<'py>(py: Python<'py>, secret_key: &[u8], sealed: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, data) = (secret_key.to_vec(), sealed.to_vec());
+    let (sk, data) = (secret(secret_key), sealed.to_vec());
     let out = py
         .detach(|| pqbox::open(&kem::SecretKey::from_bytes(&sk)?, &data))
         .map_err(err)?;

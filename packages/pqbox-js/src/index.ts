@@ -88,7 +88,20 @@ function intOption(value: number | undefined, fallback: number, max: number, wha
 }
 
 const utf8 = new TextEncoder();
-const bytes = (v: string | Uint8Array): Uint8Array => (typeof v === "string" ? utf8.encode(v) : v);
+
+/**
+ * Runs `f` on the bytes of a password. A string is UTF-8 encoded into a temporary buffer that is
+ * overwritten with zeros afterwards (a caller's `Uint8Array` is left alone).
+ */
+function withPassword<T>(password: string | Uint8Array, f: (pw: Uint8Array) => T): T {
+  if (typeof password !== "string") return f(password);
+  const pw = utf8.encode(password);
+  try {
+    return f(pw);
+  } finally {
+    pw.fill(0);
+  }
+}
 
 /** A key pair: both halves serialized with the `PQB` header. */
 export interface KeyPair {
@@ -247,7 +260,7 @@ export function passwordHash(password: string | Uint8Array, options: PasswordHas
   const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
   const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
   const p = intOption(options.pCost, 1, U32_MAX, "Argon2 p_cost out of range");
-  return call(() => wasm.passwordHash(bytes(password), m, t, p));
+  return call(() => withPassword(password, (pw) => wasm.passwordHash(pw, m, t, p)));
 }
 
 /**
@@ -276,5 +289,5 @@ export function passwordVerify(
   const m = intOption(options.maxMCost, PASSWORD_LIMITS.maxMCost, U32_MAX, "Argon2 maxMCost out of range");
   const t = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
   const p = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");
-  return call(() => wasm.passwordVerify(bytes(password), phc, m, t, p));
+  return call(() => withPassword(password, (pw) => wasm.passwordVerify(pw, phc, m, t, p)));
 }

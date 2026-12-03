@@ -11,5 +11,5 @@ fuzz_target!(|data: &[u8]| {
     let Some((first, msg)) = data.split_first() else { return };
     let sk = common::kem_key(common::suite(*first));
     let sealed = seal::seal(sk.public_key(), msg, &mut common::rng()).unwrap();
-    assert_eq!(seal::open(sk, &sealed).unwrap(), msg);
+    assert_eq!(&*seal::open(sk, &sealed).unwrap(), msg);
 });

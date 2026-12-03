@@ -101,6 +101,17 @@ pub struct SharedSecret(Zeroizing<[u8; SHARED_SECRET_LEN]>);
 impl ZeroizeOnDrop for SharedSecret {}
 
 impl SharedSecret {
+    /// Copies a 32-byte secret into a new zeroizing buffer (the caller keeps the source wrapped
+    /// in `Zeroizing` too, so neither copy outlives its use).
+    fn copy_from(bytes: &[u8]) -> Result<Self> {
+        let mut out = Zeroizing::new([0u8; SHARED_SECRET_LEN]);
+        if bytes.len() != SHARED_SECRET_LEN {
+            return Err(Error::InvalidLength("shared secret"));
+        }
+        out.copy_from_slice(bytes);
+        Ok(Self(out))
+    }
+
     /// The secret bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; SHARED_SECRET_LEN] {
@@ -276,18 +287,18 @@ impl PublicKey {
         match &self.inner {
             PkInner::XWing(ek) => {
                 let (ct, ss) = x_wing::Encapsulate::encapsulate_with_rng(&**ek, rng);
-                let ss: [u8; 32] = ss.into();
+                let ss = Zeroizing::new(ss);
                 Ok((
                     Ciphertext {
                         suite: self.suite,
                         raw: ct.to_vec(),
                     },
-                    SharedSecret(Zeroizing::new(ss)),
+                    SharedSecret::copy_from(&ss)?,
                 ))
             }
             PkInner::Max { ml, ec } => {
                 let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
-                let ss_m = Zeroizing::new(<[u8; 32]>::from(ss_m));
+                let ss_m = Zeroizing::new(ss_m);
                 let (ct_x, ss_x) = p384_encapsulate(ec, rng);
                 let pk_x = p384_encode(ec);
                 let ss = combine_max(&ss_m, &ss_x, &ct_x, &pk_x);
@@ -301,7 +312,7 @@ impl PublicKey {
             }
             PkInner::Paranoid { ml, mce, ec } => {
                 let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
-                let ss_m = Zeroizing::new(<[u8; 32]>::from(ss_m));
+                let ss_m = Zeroizing::new(ss_m);
                 let mce_pk = classic_mceliece_rust::PublicKey::from(mce.clone());
                 let (ct_c, ss_c) = classic_mceliece_rust::encapsulate_boxed(&mce_pk, &mut Rng06(rng));
                 let (ct_x, ss_x) = p384_encapsulate(ec, rng);
@@ -336,7 +347,7 @@ fn p384_encapsulate<R: Rng + ?Sized>(pk: &p384::PublicKey, rng: &mut R) -> (Vec<
     (ct, out)
 }
 
-fn combine_max(ss_m: &[u8; 32], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> SharedSecret {
+fn combine_max(ss_m: &[u8], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> SharedSecret {
     let ss: [u8; 32] = Sha3_256::new()
         .chain_update(ss_m)
         .chain_update(ss_x)
@@ -349,7 +360,7 @@ fn combine_max(ss_m: &[u8; 32], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> Sh
 }
 
 fn combine_paranoid(
-    ss_m: &[u8; 32],
+    ss_m: &[u8],
     ss_c: &[u8],
     ss_x: &[u8; 48],
     ct_x: &[u8],
@@ -481,8 +492,8 @@ impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
 impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
 
 fn mlkem_dk(seed: &[u8]) -> Result<Box<MlDk>> {
-    let seed = ml_kem::Seed::try_from(seed).map_err(|_| Error::InvalidLength("KEM secret key"))?;
-    Ok(Box::new(MlDk::from_seed(seed)))
+    let seed = Zeroizing::new(ml_kem::Seed::try_from(seed).map_err(|_| Error::InvalidLength("KEM secret key"))?);
+    Ok(Box::new(MlDk::from_seed(*seed)))
 }
 
 fn mlkem_ek_bytes(dk: &MlDk) -> Vec<u8> {
@@ -510,13 +521,15 @@ impl SecretKey {
             Suite::Max => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
-                let raw = Zeroizing::new([&seed[..], &ec.to_bytes()].concat());
+                let ec_bytes = Zeroizing::new(ec.to_bytes());
+                let raw = Zeroizing::new([&seed[..], &ec_bytes[..]].concat());
                 Self::from_raw(suite, &raw)
             }
             Suite::Paranoid => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
                 let (mce_public, mce_secret) = classic_mceliece_rust::keypair_boxed(&mut Rng06(rng));
+                let ec_bytes = Zeroizing::new(ec.to_bytes());
                 let public = [
                     mlkem_ek_bytes(&*mlkem_dk(&seed[..])?),
                     mce_public.as_array().to_vec(),
@@ -527,7 +540,7 @@ impl SecretKey {
                     [
                         &seed[..],
                         mce_secret.as_array(),
-                        &ec.to_bytes(),
+                        &ec_bytes[..],
                         mce_public.as_array(),
                         &fingerprint(suite, &public),
                     ]
@@ -648,8 +661,8 @@ impl SecretKey {
             SkInner::XWing(dk) => {
                 let c = x_wing::Ciphertext::try_from(ct.raw.as_slice())
                     .map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
-                let ss = dk.try_decapsulate(&c).map_err(|_| Error::Decrypt)?;
-                Ok(SharedSecret(Zeroizing::new(ss.into())))
+                let ss = Zeroizing::new(dk.try_decapsulate(&c).map_err(|_| Error::Decrypt)?);
+                SharedSecret::copy_from(&ss)
             }
             SkInner::Max { ml, ec } => {
                 let [ct_m, ct_x] = fields(&ct.raw, [MLKEM1024_CT_LEN, P384_POINT_LEN], "KEM ciphertext")?;
@@ -676,9 +689,9 @@ impl SecretKey {
     }
 }
 
-fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<ml_kem::SharedKey>> {
     let ct = ml_kem::Ciphertext::<MlKem1024>::try_from(ct).map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
-    Ok(Zeroizing::new(dk.decapsulate(&ct).into()))
+    Ok(Zeroizing::new(dk.decapsulate(&ct)))
 }
 
 fn p384_decapsulate(sk: &p384::SecretKey, ct: &[u8]) -> Result<Zeroizing<[u8; 48]>> {

@@ -59,7 +59,7 @@ fn xchacha20_poly1305() {
         let dec = aead::decrypt_raw(Algorithm::XChaCha20Poly1305, &key, &iv, &aad, &ct);
         match result {
             "valid" => {
-                assert_eq!(dec.unwrap(), msg, "tcId {id}");
+                assert_eq!(*dec.unwrap(), msg, "tcId {id}");
                 let enc = aead::encrypt_raw(Algorithm::XChaCha20Poly1305, &key, &iv, &aad, &msg).unwrap();
                 assert_eq!(enc, ct, "tcId {id}");
             }
@@ -86,7 +86,7 @@ fn aes_256_gcm() {
         let supported = g["ivSize"] == 96 && g["tagSize"] == 128;
         match (result, supported) {
             ("valid", true) => {
-                assert_eq!(dec.unwrap(), msg, "tcId {id}");
+                assert_eq!(*dec.unwrap(), msg, "tcId {id}");
                 assert_eq!(
                     aead::encrypt_raw(Algorithm::Aes256Gcm, &key, &iv, &aad, &msg).unwrap(),
                     ct,

@@ -40,7 +40,7 @@ proptest! {
     fn seal_round_trips(msg in proptest::collection::vec(any::<u8>(), 0..2048), i in 0usize..2) {
         let sk = kem_key(i);
         let sealed = seal::seal(sk.public_key(), &msg, &mut rng()).unwrap();
-        prop_assert_eq!(seal::open(sk, &sealed).unwrap(), msg);
+        prop_assert_eq!(&*seal::open(sk, &sealed).unwrap(), &msg);
     }
 
     #[test]
@@ -56,7 +56,7 @@ proptest! {
     fn aead_round_trips(key in any::<[u8; 32]>(), msg in proptest::collection::vec(any::<u8>(), 0..2048), aad in proptest::collection::vec(any::<u8>(), 0..64), aes in any::<bool>()) {
         let alg = if aes { Algorithm::Aes256Gcm } else { Algorithm::XChaCha20Poly1305 };
         let ct = aead::encrypt(alg, &key, &msg, &aad, &mut rng()).unwrap();
-        prop_assert_eq!(aead::decrypt(&key, &ct, &aad).unwrap(), msg);
+        prop_assert_eq!(&*aead::decrypt(&key, &ct, &aad).unwrap(), &msg);
     }
 
     #[test]

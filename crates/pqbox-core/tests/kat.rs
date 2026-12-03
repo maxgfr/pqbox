@@ -248,7 +248,7 @@ fn xchacha20poly1305_draft_vector() {
     let ct = aead::encrypt_raw(Algorithm::XChaCha20Poly1305, &key, &nonce, &aad, pt).unwrap();
     assert_eq!(ct, expected);
     assert_eq!(
-        aead::decrypt_raw(Algorithm::XChaCha20Poly1305, &key, &nonce, &aad, &ct).unwrap(),
+        *aead::decrypt_raw(Algorithm::XChaCha20Poly1305, &key, &nonce, &aad, &ct).unwrap(),
         pt.to_vec()
     );
 }
@@ -265,7 +265,7 @@ fn aes256gcm_nist_vector() {
     let ct = aead::encrypt_raw(Algorithm::Aes256Gcm, &key, &nonce, b"", &pt).unwrap();
     assert_eq!(ct, expected);
     assert_eq!(
-        aead::decrypt_raw(Algorithm::Aes256Gcm, &key, &nonce, b"", &ct).unwrap(),
+        *aead::decrypt_raw(Algorithm::Aes256Gcm, &key, &nonce, b"", &ct).unwrap(),
         pt
     );
 }

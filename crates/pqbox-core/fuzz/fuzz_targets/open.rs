@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
     // Valid boxes with a few bytes changed get past the framing checks: any change must be rejected.
     let (mutated, changed) = common::mutate(common::valid_box(suite), rest);
     match seal::open(sk, &mutated) {
-        Ok(pt) => assert!(!changed && pt == b"fuzz", "modified sealed box accepted"),
+        Ok(pt) => assert!(!changed && *pt == b"fuzz", "modified sealed box accepted"),
         Err(_) => assert!(changed, "valid sealed box rejected"),
     }
 });

@@ -110,11 +110,12 @@ pub fn encrypt<R: Rng + ?Sized>(
     Ok([&header[..], &nonce, &ct].concat())
 }
 
-/// Decrypts the output of [`encrypt`] with the same key and `aad`.
+/// Decrypts the output of [`encrypt`] with the same key and `aad`. The plaintext is zeroized
+/// when dropped.
 ///
 /// # Errors
 /// Header errors, [`Error::InvalidLength`], or [`Error::Decrypt`] when authentication fails.
-pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     let key = key32(key)?;
     let (h, body) = format::expect(data, Kind::AeadCiphertext)?;
     let alg = Algorithm::from_id(h.suite)?;
@@ -155,7 +156,8 @@ pub fn encrypt_raw(alg: Algorithm, key: &[u8; KEY_LEN], nonce: &[u8], aad: &[u8]
     out.map_err(|_| Error::InvalidParams("plaintext too long"))
 }
 
-/// Raw AEAD decryption of `ciphertext || tag` with an explicit nonce.
+/// Raw AEAD decryption of `ciphertext || tag` with an explicit nonce. The plaintext is zeroized
+/// when dropped.
 ///
 /// # Errors
 /// [`Error::InvalidLength`] for a wrong nonce length, [`Error::Decrypt`] when authentication fails.
@@ -165,7 +167,7 @@ pub fn decrypt_raw(
     nonce: &[u8],
     aad: &[u8],
     ciphertext: &[u8],
-) -> Result<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>> {
     if nonce.len() != alg.nonce_len() {
         return Err(Error::InvalidLength("AEAD nonce"));
     }
@@ -180,7 +182,7 @@ pub fn decrypt_raw(
             Aes256Gcm::new(key.into()).decrypt(&n.into(), payload)
         }
     };
-    out.map_err(|_| Error::Decrypt)
+    out.map(Zeroizing::new).map_err(|_| Error::Decrypt)
 }
 
 #[cfg(test)]
@@ -198,7 +200,7 @@ mod tests {
             let key = generate_key(&mut rng);
             let ct = encrypt(alg, &key[..], b"hello", b"aad", &mut rng).unwrap();
             assert_eq!(ct.len(), HEADER_LEN + alg.nonce_len() + 5 + TAG_LEN);
-            assert_eq!(decrypt(&key[..], &ct, b"aad").unwrap(), b"hello");
+            assert_eq!(*decrypt(&key[..], &ct, b"aad").unwrap(), b"hello");
             assert_eq!(Algorithm::from_name(alg.name()).unwrap(), alg);
             assert_eq!(Algorithm::from_id(alg as u8).unwrap(), alg);
         }

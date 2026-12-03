@@ -2,6 +2,13 @@
 //!
 //! Every function takes and returns `Uint8Array`s. Errors surface as JavaScript `Error`s whose
 //! message is `"<Code>: <description>"`, where `<Code>` is [`pqbox::Error::code`].
+//!
+//! Secret inputs (secret keys, symmetric keys, passwords, plaintexts, HKDF input key material) are
+//! taken as owned `Vec<u8>`s, so the copy wasm-bindgen makes in linear memory is wiped when the
+//! call returns instead of being freed as is. Secret outputs (shared secrets, plaintexts, keys) are
+//! copied straight from a zeroizing buffer into a new JavaScript `Uint8Array`, so no plain copy is
+//! left in linear memory either. What JavaScript does with its own copies is out of reach; see
+//! THREAT_MODEL.md.
 #![forbid(unsafe_code)]
 
 use getrandom::SysRng;
@@ -10,6 +17,7 @@ use pqbox::{Error, Suite, aead, kdf, kem, password};
 use pqbox::{hash as hashes, seal as sealed_box, sign as signatures};
 use rand_core::UnwrapErr;
 use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
 
 fn rng() -> UnwrapErr<SysRng> {
     UnwrapErr(SysRng)
@@ -42,6 +50,11 @@ fn pair(a_name: &str, a: &[u8], b_name: &str, b: &[u8]) -> Result<Object, JsErro
     Reflect::set(&o, &JsValue::from_str(b_name), &Uint8Array::from(b).into())
         .map_err(|_| JsError::new("Internal: cannot build result object"))?;
     Ok(o)
+}
+
+/// Copies secret bytes into a new JavaScript `Uint8Array` (the Rust buffer stays zeroizing).
+fn js_bytes(b: &[u8]) -> Uint8Array {
+    Uint8Array::from(b)
 }
 
 /// The package version.
@@ -77,10 +90,11 @@ pub fn kem_encapsulate(public_key: &[u8]) -> Result<Object, JsError> {
 /// # Errors
 /// Parse errors, `SuiteMismatch` or `Decrypt`.
 #[wasm_bindgen(js_name = kemDecapsulate)]
-pub fn kem_decapsulate(secret_key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, JsError> {
-    let sk = kem::SecretKey::from_bytes(secret_key).map_err(err)?;
+pub fn kem_decapsulate(secret_key: Vec<u8>, ciphertext: &[u8]) -> Result<Uint8Array, JsError> {
+    let secret_key = Zeroizing::new(secret_key);
+    let sk = kem::SecretKey::from_bytes(&secret_key).map_err(err)?;
     let ct = kem::Ciphertext::from_bytes(ciphertext).map_err(err)?;
-    Ok(sk.decapsulate(&ct).map_err(err)?.as_bytes().to_vec())
+    Ok(js_bytes(sk.decapsulate(&ct).map_err(err)?.as_bytes()))
 }
 
 /// Generates a signing key pair: `{ publicKey, secretKey }`.
@@ -98,8 +112,9 @@ pub fn sign_keygen(suite_name: &str) -> Result<Object, JsError> {
 /// # Errors
 /// Parse errors of the secret key.
 #[wasm_bindgen(js_name = sign)]
-pub fn sign_message(secret_key: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
-    let sk = signatures::SecretKey::from_bytes(secret_key).map_err(err)?;
+pub fn sign_message(secret_key: Vec<u8>, message: &[u8]) -> Result<Vec<u8>, JsError> {
+    let secret_key = Zeroizing::new(secret_key);
+    let sk = signatures::SecretKey::from_bytes(&secret_key).map_err(err)?;
     Ok(sk.sign(message, &mut rng()).map_err(err)?.to_bytes())
 }
 
@@ -123,9 +138,10 @@ pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<boo
 /// # Errors
 /// Parse errors of the public key.
 #[wasm_bindgen(js_name = seal)]
-pub fn seal_box(public_key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, JsError> {
+pub fn seal_box(public_key: &[u8], plaintext: Vec<u8>) -> Result<Vec<u8>, JsError> {
+    let plaintext = Zeroizing::new(plaintext);
     let pk = kem::PublicKey::from_bytes(public_key).map_err(err)?;
-    sealed_box::seal(&pk, plaintext, &mut rng()).map_err(err)
+    sealed_box::seal(&pk, &plaintext, &mut rng()).map_err(err)
 }
 
 /// Opens a sealed box.
@@ -133,16 +149,17 @@ pub fn seal_box(public_key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, JsError>
 /// # Errors
 /// Parse errors, `SuiteMismatch` or `Decrypt`.
 #[wasm_bindgen]
-pub fn open(secret_key: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsError> {
-    let sk = kem::SecretKey::from_bytes(secret_key).map_err(err)?;
-    sealed_box::open(&sk, sealed).map_err(err)
+pub fn open(secret_key: Vec<u8>, sealed: &[u8]) -> Result<Uint8Array, JsError> {
+    let secret_key = Zeroizing::new(secret_key);
+    let sk = kem::SecretKey::from_bytes(&secret_key).map_err(err)?;
+    Ok(js_bytes(&sealed_box::open(&sk, sealed).map_err(err)?))
 }
 
 /// A fresh random 32-byte AEAD key.
 #[wasm_bindgen(js_name = generateKey)]
 #[must_use]
-pub fn generate_key() -> Vec<u8> {
-    aead::generate_key(&mut rng()).to_vec()
+pub fn generate_key() -> Uint8Array {
+    js_bytes(&aead::generate_key(&mut rng())[..])
 }
 
 /// AEAD encryption with a random nonce.
@@ -150,9 +167,10 @@ pub fn generate_key() -> Vec<u8> {
 /// # Errors
 /// `InvalidParams` for an unknown algorithm, `InvalidLength` for a bad key.
 #[wasm_bindgen]
-pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
+pub fn encrypt(key: Vec<u8>, plaintext: Vec<u8>, aad: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
+    let (key, plaintext) = (Zeroizing::new(key), Zeroizing::new(plaintext));
     let alg = aead::Algorithm::from_name(algorithm).map_err(err)?;
-    aead::encrypt(alg, key, plaintext, aad, &mut rng()).map_err(err)
+    aead::encrypt(alg, &key, &plaintext, aad, &mut rng()).map_err(err)
 }
 
 /// AEAD decryption.
@@ -160,8 +178,9 @@ pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &[u8], algorithm: &str) -> Res
 /// # Errors
 /// Parse errors or `Decrypt`.
 #[wasm_bindgen]
-pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> {
-    aead::decrypt(key, data, aad).map_err(err)
+pub fn decrypt(key: Vec<u8>, data: &[u8], aad: &[u8]) -> Result<Uint8Array, JsError> {
+    let key = Zeroizing::new(key);
+    Ok(js_bytes(&aead::decrypt(&key, data, aad).map_err(err)?))
 }
 
 /// HKDF-SHA-256.
@@ -169,11 +188,12 @@ pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> 
 /// # Errors
 /// `InvalidParams` when `length` is not an integer in `0..=8160`.
 #[wasm_bindgen(js_name = hkdfSha256)]
-pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], length: f64) -> Result<Vec<u8>, JsError> {
+pub fn hkdf_sha256(ikm: Vec<u8>, salt: &[u8], info: &[u8], length: f64) -> Result<Uint8Array, JsError> {
+    let ikm = Zeroizing::new(ikm);
     const MAX: u32 = 255 * 32;
     const _: () = assert!(MAX as usize == kdf::HKDF_MAX_LEN);
     let length = int_arg(length, MAX, "HKDF output too long")? as usize;
-    Ok(kdf::hkdf_sha256(ikm, salt, info, length).map_err(err)?.to_vec())
+    Ok(js_bytes(&kdf::hkdf_sha256(&ikm, salt, info, length).map_err(err)?))
 }
 
 /// HMAC-SHA-256.
@@ -181,15 +201,17 @@ pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], length: f64) -> Result<
 /// # Errors
 /// Never in practice.
 #[wasm_bindgen(js_name = hmacSha256)]
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
-    Ok(kdf::hmac_sha256(key, message).map_err(err)?.to_vec())
+pub fn hmac_sha256(key: Vec<u8>, message: &[u8]) -> Result<Vec<u8>, JsError> {
+    let key = Zeroizing::new(key);
+    Ok(kdf::hmac_sha256(&key, message).map_err(err)?.to_vec())
 }
 
 /// Constant-time HMAC-SHA-256 tag check.
 #[wasm_bindgen(js_name = hmacSha256Verify)]
 #[must_use]
-pub fn hmac_sha256_verify(key: &[u8], message: &[u8], tag: &[u8]) -> bool {
-    kdf::hmac_sha256_verify(key, message, tag)
+pub fn hmac_sha256_verify(key: Vec<u8>, message: &[u8], tag: &[u8]) -> bool {
+    let key = Zeroizing::new(key);
+    kdf::hmac_sha256_verify(&key, message, tag)
 }
 
 /// SHA-256.
@@ -229,13 +251,14 @@ pub fn hash_named(data: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
 /// `InvalidParams` for out-of-range costs (including costs above the default limits: 256 MiB,
 /// 10 passes, 8 lanes).
 #[wasm_bindgen(js_name = passwordHash)]
-pub fn password_hash(password: &[u8], m_cost: f64, t_cost: f64, p_cost: f64) -> Result<String, JsError> {
+pub fn password_hash(password: Vec<u8>, m_cost: f64, t_cost: f64, p_cost: f64) -> Result<String, JsError> {
+    let password = Zeroizing::new(password);
     let params = password::Params {
         m_cost: int_arg(m_cost, u32::MAX, "Argon2 m_cost out of range")?,
         t_cost: int_arg(t_cost, u32::MAX, "Argon2 t_cost out of range")?,
         p_cost: int_arg(p_cost, u32::MAX, "Argon2 p_cost out of range")?,
     };
-    password::hash_password(password, params, &mut rng()).map_err(err)
+    password::hash_password(&password, params, &mut rng()).map_err(err)
 }
 
 /// Checks a password: `false` on mismatch, an error for an invalid hash string or one whose costs
@@ -245,18 +268,19 @@ pub fn password_hash(password: &[u8], m_cost: f64, t_cost: f64, p_cost: f64) -> 
 /// `InvalidPasswordHash`, or `InvalidParams` for limits that are not integers in `0..=2^32-1`.
 #[wasm_bindgen(js_name = passwordVerify)]
 pub fn password_verify(
-    password: &[u8],
+    password: Vec<u8>,
     phc: &str,
     max_m_cost: f64,
     max_t_cost: f64,
     max_p_cost: f64,
 ) -> Result<bool, JsError> {
+    let password = Zeroizing::new(password);
     let limits = password::Limits {
         max_m_cost: int_arg(max_m_cost, u32::MAX, "Argon2 maxMCost out of range")?,
         max_t_cost: int_arg(max_t_cost, u32::MAX, "Argon2 maxTCost out of range")?,
         max_p_cost: int_arg(max_p_cost, u32::MAX, "Argon2 maxPCost out of range")?,
     };
-    match password::verify_password_with_limits(password, phc, limits) {
+    match password::verify_password_with_limits(&password, phc, limits) {
         Ok(()) => Ok(true),
         Err(Error::PasswordMismatch) => Ok(false),
         Err(e) => Err(err(e)),

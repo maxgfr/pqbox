@@ -414,12 +414,13 @@ impl SecretKey {
         raw.extend_from_slice(&*Zeroizing::new(crate::random::<MLDSA_SEED, R>(rng)));
         if suite == Suite::Paranoid {
             let slh = slh_dsa::SigningKey::<Shake256s>::new(rng);
-            raw.extend_from_slice(&slh.to_bytes());
+            raw.extend_from_slice(&Zeroizing::new(slh.to_bytes())[..]);
         }
         match suite {
             Suite::XWing => raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng))),
             Suite::Max | Suite::Paranoid => raw.extend_from_slice(
-                &<p384::SecretKey as p384::elliptic_curve::Generate>::generate_from_rng(rng).to_bytes(),
+                &Zeroizing::new(<p384::SecretKey as p384::elliptic_curve::Generate>::generate_from_rng(rng).to_bytes())
+                    [..],
             ),
         }
         Self::from_raw(suite, &raw)
@@ -431,7 +432,7 @@ impl SecretKey {
     /// [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let [ml_raw, slh_raw, trad_raw] = fields(raw, sk_lens(suite), "signing secret key")?;
-        let xi = ml_dsa::B32::try_from(ml_raw).map_err(|_| Error::InvalidLength("signing secret key"))?;
+        let xi = Zeroizing::new(ml_dsa::B32::try_from(ml_raw).map_err(|_| Error::InvalidLength("signing secret key"))?);
         let (ml, ml_pk) = match suite {
             Suite::XWing => {
                 let sk = Box::new(MlSigningKey::<MlDsa65>::from_seed(&xi));

@@ -141,16 +141,38 @@ fn rng() -> UnwrapErr<getrandom::SysRng> {
     UnwrapErr(getrandom::SysRng)
 }
 
-fn read_input(path: &str) -> Res<Vec<u8>> {
-    let mut buf = Vec::new();
-    if path == "-" {
-        io::stdin().read_to_end(&mut buf)?;
-    } else {
-        File::open(path)
-            .map_err(|e| format!("{path}: {e}"))?
-            .read_to_end(&mut buf)?;
+/// Reads all of `reader` into a zeroizing buffer. `read_to_end` would grow a plain `Vec` by
+/// reallocation, leaving copies of a plaintext in freed memory; here every outgrown buffer is
+/// wiped before it is freed.
+fn read_all(mut reader: impl Read, size_hint: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut buf = Zeroizing::new(Vec::with_capacity(size_hint.saturating_add(1).max(8192)));
+    let mut chunk = Zeroizing::new([0u8; 8192]);
+    loop {
+        let n = match reader.read(&mut chunk[..]) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let data = chunk.get(..n).unwrap_or_default();
+        if buf.len() + n > buf.capacity() {
+            let mut bigger = Zeroizing::new(Vec::with_capacity((buf.len() + n).saturating_mul(2)));
+            bigger.extend_from_slice(&buf);
+            buf = bigger;
+        }
+        buf.extend_from_slice(data);
     }
-    Ok(buf)
+}
+
+/// Reads a file, or stdin for `-`, into a zeroizing buffer (inputs may be plaintext).
+fn read_input(path: &str) -> Res<Zeroizing<Vec<u8>>> {
+    if path == "-" {
+        Ok(read_all(io::stdin().lock(), 0)?)
+    } else {
+        let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let size = file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
+        Ok(read_all(file, size).map_err(|e| format!("{path}: {e}"))?)
+    }
 }
 
 /// Writes to stdout (`-`) or to a file through [`write_file`], replacing any existing file.
@@ -241,31 +263,41 @@ fn write_file(path: &Path, data: &[u8], secret: bool, overwrite: bool) -> Res<()
     Ok(())
 }
 
-/// Raw bytes, or base64 text with a trailing newline.
-fn encode(data: &[u8], raw: bool) -> Vec<u8> {
+/// Raw bytes, or base64 text with a trailing newline, in a zeroizing buffer of the exact size
+/// (secret keys go through here, so no reallocation may leave a copy behind).
+fn encode(data: &[u8], raw: bool) -> Zeroizing<Vec<u8>> {
     if raw {
-        data.to_vec()
-    } else {
-        let mut s = Base64::encode_string(data).into_bytes();
-        s.push(b'\n');
-        s
+        return Zeroizing::new(data.to_vec());
     }
+    let len = Base64::encoded_len(data);
+    let mut out = Zeroizing::new(vec![0u8; len + 1]);
+    if let Some((text, newline)) = out.split_at_mut_checked(len) {
+        // Cannot fail: the buffer has exactly the encoded length.
+        let _ = Base64::encode(data, text);
+        newline.fill(b'\n');
+    }
+    out
 }
 
-/// Raw if it starts with the `PQB` magic, otherwise base64 (surrounding whitespace ignored).
-fn decode(data: &[u8]) -> Res<Vec<u8>> {
+/// Raw if it starts with the `PQB` magic, otherwise base64 (surrounding whitespace ignored). The
+/// result is zeroizing: it may be a secret key.
+fn decode(data: &[u8]) -> Res<Zeroizing<Vec<u8>>> {
     if data.starts_with(&format::MAGIC) {
-        return Ok(data.to_vec());
+        return Ok(Zeroizing::new(data.to_vec()));
     }
     let text = std::str::from_utf8(data)
         .map_err(|_| "input is neither a raw pqbox object nor base64 text")?
         .trim_ascii();
-    Base64::decode_vec(text).map_err(|_| "input is neither a raw pqbox object nor base64 text".into())
+    Base64::decode_vec(text)
+        .map(Zeroizing::new)
+        .map_err(|_| "input is neither a raw pqbox object nor base64 text".into())
 }
 
 fn read_object(path: &Path) -> Res<Zeroizing<Vec<u8>>> {
-    let data = Zeroizing::new(fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
-    Ok(Zeroizing::new(decode(&data)?))
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let size = file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
+    let data = read_all(file, size).map_err(|e| format!("{}: {e}", path.display()))?;
+    decode(&data)
 }
 
 fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
@@ -297,7 +329,7 @@ fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res
             }
         }
     }
-    write_file(&sec_path, &Zeroizing::new(encode(&secret, raw)), true, force)?;
+    write_file(&sec_path, &encode(&secret, raw), true, force)?;
     write_file(&pub_path, &encode(&public, raw), false, force)?;
     eprintln!("wrote {} and {} ({suite})", pub_path.display(), sec_path.display());
     Ok(())
@@ -314,14 +346,14 @@ fn run(cli: Cli) -> Res<()> {
         } => keygen(kind, &suite, &out, raw, force),
         Command::Seal { to, input, output, raw } => {
             let pk = kem::PublicKey::from_bytes(&read_object(&to)?)?;
-            let pt = Zeroizing::new(read_input(&input)?);
+            let pt = read_input(&input)?;
             let sealed = pqbox::seal(&pk, &pt, &mut rng())?;
             write_output(&output, &encode(&sealed, raw), false)
         }
         Command::Open { key, input, output } => {
             let sk = kem::SecretKey::from_bytes(&read_object(&key)?)?;
             let sealed = decode(&read_input(&input)?)?;
-            let pt = Zeroizing::new(pqbox::open(&sk, &sealed)?);
+            let pt = pqbox::open(&sk, &sealed)?;
             write_output(&output, &pt, true)
         }
         Command::Sign {
@@ -372,7 +404,7 @@ fn run(cli: Cli) -> Res<()> {
             Ok(())
         }
         Command::Info { file } => {
-            let data = Zeroizing::new(decode(&read_input(&file)?)?);
+            let data = decode(&read_input(&file)?)?;
             let (h, body) = format::parse(&data)?;
             let suite = if h.kind == Kind::AeadCiphertext {
                 pqbox::aead::Algorithm::from_id(h.suite)?.name().to_string()

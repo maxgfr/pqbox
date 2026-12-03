@@ -5,6 +5,7 @@
 //! and [`crate::seal`] instead.
 
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
@@ -13,11 +14,13 @@ use crate::{Error, Result};
 ///
 /// # Errors
 /// [`Error::InvalidKey`] when the result is all zeros.
-pub fn x25519(secret: &[u8; 32], public: &[u8; 32]) -> Result<[u8; 32]> {
+pub fn x25519(secret: &[u8; 32], public: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
     let sk = StaticSecret::from(*secret);
     let ss = sk.diffie_hellman(&XPublicKey::from(*public));
     if ss.was_contributory() {
-        Ok(ss.to_bytes())
+        let mut out = Zeroizing::new([0u8; 32]);
+        out.copy_from_slice(ss.as_bytes());
+        Ok(out)
     } else {
         Err(Error::InvalidKey)
     }
@@ -56,11 +59,11 @@ pub fn ed25519_verify(public: &[u8; 32], message: &[u8], signature: &[u8; 64]) -
 ///
 /// # Errors
 /// [`Error::InvalidKey`] for an invalid scalar or point.
-pub fn ecdh_p384(secret: &[u8; 48], public: &[u8]) -> Result<[u8; 48]> {
+pub fn ecdh_p384(secret: &[u8; 48], public: &[u8]) -> Result<Zeroizing<[u8; 48]>> {
     let sk = p384::SecretKey::from_slice(secret).map_err(|_| Error::InvalidKey)?;
     let pk = crate::kem::p384_point(public)?;
     let ss = sk.diffie_hellman(&pk);
-    let mut out = [0u8; 48];
+    let mut out = Zeroizing::new([0u8; 48]);
     out.copy_from_slice(ss.raw_secret_bytes());
     Ok(out)
 }

@@ -147,7 +147,7 @@ fn sealed_box_every_field_flip() {
         }
         assert!(seal::open(sk, &sealed[..sealed.len() - 1]).is_err());
         assert!(seal::open(sk, &[&sealed[..], b"x"].concat()).is_err());
-        assert_eq!(seal::open(sk, &sealed).unwrap(), b"attack at dawn");
+        assert_eq!(*seal::open(sk, &sealed).unwrap(), b"attack at dawn");
     }
 }
 
