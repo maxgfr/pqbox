@@ -1,0 +1,38 @@
+[package]
+name = "pqbox-bench-compare"
+description = "Benchmarks of pqbox's backends against libcrux and aws-lc-rs (docs/BACKENDS.md); never published"
+# Not the workspace version: scripts/set-version.sh leaves this crate alone, and it is never released.
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# The RustCrypto crates at pqbox's exact versions.
+ml-kem = { version = "=0.3.3", default-features = false, features = ["zeroize"] }
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+# The alternatives.
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+aws-lc-rs = "=1.19.0"
+
+# libcrux's vectorized code: NEON on aarch64, AVX2 on x86_64 (picked at run time when the CPU has it).
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["simd128"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["simd128"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["simd256"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["simd256"] }
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
+
+[[bench]]
+name = "backends"
+harness = false

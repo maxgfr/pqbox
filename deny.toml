@@ -3,6 +3,9 @@
 
 [graph]
 all-features = true
+# The unpublished backend comparison (bench/compare: libcrux, aws-lc-rs) ships nowhere; its
+# dependencies are not pqbox's. Everything that is published or bundled is still checked.
+exclude = ["pqbox-bench-compare"]
 
 [advisories]
 # Any vulnerability fails the build; unmaintained crates are reported for direct and transitive

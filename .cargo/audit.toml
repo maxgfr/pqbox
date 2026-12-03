@@ -1,0 +1,7 @@
+# cargo audit reads the whole Cargo.lock, including the unpublished bench/compare crate that
+# cargo deny excludes (deny.toml).
+[advisories]
+# proc-macro-error2 is unmaintained. Its only path is hax-lib-macros 0.3 -> libcrux, which only
+# bench/compare uses: no published crate, wheel, npm package or binary contains it. cargo deny
+# (unmaintained = "all", bench/compare excluded) still fails if a shipped crate ever pulls it in.
+ignore = ["RUSTSEC-2026-0173"]

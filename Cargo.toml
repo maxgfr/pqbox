@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pqbox-core", "crates/pqbox-cli", "crates/pqbox-py", "crates/pqbox-wasm"]
+members = ["crates/pqbox-core", "crates/pqbox-cli", "crates/pqbox-py", "crates/pqbox-wasm", "bench/compare"]
 exclude = ["crates/pqbox-core/fuzz"]
 default-members = ["crates/pqbox-core", "crates/pqbox-cli"]
 
