@@ -13,7 +13,8 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
    and published as a GitHub release with the artifacts and `SHA256SUMS` (one line per asset, by
    file name: what a Homebrew formula downloads and checks);
 4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm, once the release job has
-   checked that the tag and the GitHub release exist and match what was built.
+   checked that the tag and the GitHub release exist and match what was built. Each publish job
+   skips a version the registry already has, so it can run again safely.
 
 A run releases only the commit CI passed on, and only while `main` is still at it. If `main` moves
 during the run, it fails before tagging and publishes nothing; re-running it would not help, as the
@@ -21,10 +22,10 @@ CI run of the new `main` head starts the next release.
 
 No registry token is stored in the repository. Each registry trusts this workflow through
 **trusted publishing**: the publish job presents its GitHub OIDC identity (repository, workflow
-file and environment) and receives a short-lived token. Each publish job runs in a **protected
-environment** (`crates-io`, `pypi`, `npm`), so a publish needs that environment's approval. The
-GitHub release and its binaries do not wait for those approvals: only the three publish jobs run
-in an environment.
+file and environment) and receives a short-lived token. Publishing needs no approval: each
+publish job starts as soon as the tag and the GitHub release are checked, in an **environment**
+(`crates-io`, `pypi`, `npm`) that only allows `main`. The environments restrict publishing to
+`main` and scope the OIDC identity each registry trusts.
 
 The semantic-release toolchain is pinned in [`scripts/release/package.json`](scripts/release/package.json)
 and its lockfile, and installed with `npm ci --ignore-scripts`. To update it, change the versions
@@ -33,26 +34,47 @@ and commit both files.
 
 ## One-time setup
 
-Do this once per repository, before the first automated release. The values below assume the
-repository `maxgfr/pqbox` and the workflow file `release.yml`; adjust them if either changes,
-because each registry checks them exactly.
+Do this once per repository. The values below assume the repository `maxgfr/pqbox` and the
+workflow file `release.yml`; adjust them if either changes, because each registry checks them
+exactly.
+
+Trusted publishing cannot create a package on crates.io or npm: it only publishes new versions of
+a crate or package that already exists. So the first version of `pqbox` and `pqbox-cli` on
+crates.io, and of `pqbox` on npm, is published once from a maintainer's machine, from the tag and
+the GitHub release the first automated release made (`v1.0.0` below). Nothing is stored in GitHub
+for it. PyPI can trust a project before it exists (a pending publisher), so CI makes its first
+publish. Until steps 2 and 4 are done, the crates.io and npm jobs of a release fail, since there
+is nothing to trust yet; the GitHub release and PyPI are not affected, and step 5 publishes the
+rest.
 
 ### 1. GitHub environments
 
 In **Settings → Environments**, create `crates-io`, `pypi` and `npm`. For each one:
 
-- **Required reviewers**: add the maintainers who approve releases (and keep "Prevent
-  self-review" on if more than one person can approve).
 - **Deployment branches and tags**: "Selected branches and tags", with the branch `main` (the
-  workflow runs from a `workflow_run` event on `main`).
-- No secrets: trusted publishing does not use any.
+  workflow runs from a `workflow_run` event on `main`, or a `workflow_dispatch` on `main`).
+- No required reviewers (publishing is automatic) and no secrets (trusted publishing does not
+  use any).
 
 ### 2. crates.io
 
-Trusted publishing only applies to crates that already exist, so the very first version of each
-crate is published by hand (`cargo login`, then `cargo publish -p pqbox` and
-`cargo publish -p pqbox-cli`). Then, for **each** of `pqbox` and `pqbox-cli`, on crates.io go to
-**Settings → Trusted Publishing → Add**:
+Publish the first version of both crates from a checkout of the tag:
+
+1. On crates.io, **Account Settings → API Tokens → New Token**, with the scope `publish-new`,
+   the crate pattern `pqbox*` and the shortest expiry.
+2. Run:
+
+   ```sh
+   git checkout v1.0.0
+   cargo login                       # paste the token
+   cargo publish --locked -p pqbox
+   cargo publish --locked -p pqbox-cli
+   cargo logout
+   ```
+
+3. Revoke the token.
+
+Then, for **each** of `pqbox` and `pqbox-cli`, go to **Settings → Trusted Publishing → Add**:
 
 | Field | Value |
 |---|---|
@@ -62,8 +84,8 @@ crate is published by hand (`cargo login`, then `cargo publish -p pqbox` and
 | Workflow filename | `release.yml` |
 | Environment | `crates-io` |
 
-The workflow gets its token from `rust-lang/crates-io-auth-action`. Once it works, enable
-"Require trusted publishing" in each crate's settings and revoke any old API token.
+and enable "Require trusted publishing". The workflow gets its token from
+`rust-lang/crates-io-auth-action`.
 
 ### 3. PyPI
 
@@ -78,12 +100,21 @@ exists, the project's **Settings → Publishing**):
 | Workflow name | `release.yml` |
 | Environment name | `pypi` |
 
+The first `pypi` publish job creates the project.
+
 ### 4. npm
 
-Trusted publishing needs the package to exist on npm and npm CLI 11.5.1 or later in the
-workflow (Node 24 ships it; the job checks). Publish the first version by hand if the package does
-not exist yet (`npm publish --access public` from a build of `packages/pqbox-js`). Then, on
-npmjs.com, open the package's **Settings → Trusted Publisher → GitHub Actions**:
+Publish the first version from the exact tarball attached to the GitHub release, logged in
+interactively (`npm login`, with two-factor authentication):
+
+```sh
+gh release download v1.0.0 -R maxgfr/pqbox -p 'pqbox-1.0.0.tgz'
+npm publish pqbox-1.0.0.tgz --access public
+```
+
+This version has no provenance statement (it was not built and published by the workflow); the
+next ones have. Then, on npmjs.com, open the package's **Settings → Trusted Publisher → GitHub
+Actions**:
 
 | Field | Value |
 |---|---|
@@ -93,18 +124,43 @@ npmjs.com, open the package's **Settings → Trusted Publisher → GitHub Action
 | Environment name | `npm` |
 
 Then, under **Publishing access**, select "Require two-factor authentication and disallow
-tokens", and revoke any automation token. Packages published this way get a provenance
-statement automatically; the workflow also passes `--provenance`.
+tokens". Trusted publishing needs npm CLI 11.5.1 or later in the workflow (Node 24 ships it; the
+job checks), and the workflow passes `--provenance`.
 
-### 5. Clean up
+### 5. Finish the first release
+
+Run the publish jobs for the tag (see [Publish an existing release](#publish-an-existing-release)):
+
+```sh
+gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.0.0
+```
+
+The crates.io and npm jobs find the version already there and skip it; the PyPI job uploads the
+wheels and the sdist (skipping any already there).
+
+### 6. Clean up
 
 Delete the `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` repository secrets if they exist: nothing
-reads them any more.
+reads them.
 
 ## Manual release
 
 **Actions → Release → Run workflow** on `main` runs the same pipeline (it still needs commits
-that call for a release, and the environment approvals).
+that call for a release).
+
+## Publish an existing release
+
+To publish, or publish again, a version that is already tagged and released on GitHub (after a
+registry outage, or for the first release), run Release on `main` with
+`publish_tag`:
+
+```sh
+gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.0.0
+```
+
+It builds and tags nothing. It checks that the tag is on `main` and has a published GitHub
+release, then runs the three publish jobs: crates.io from a checkout of the tag, PyPI and npm from the release's wheels, sdist and npm tarball, checked
+against its `SHA256SUMS`. Each job skips a version the registry already has.
 
 ## Dependency updates
 
