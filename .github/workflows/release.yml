@@ -6,7 +6,8 @@ name: Release
 # then tagged v<version>. The GitHub release carries the `pqbox` CLI binaries the Homebrew formula
 # downloads (pqbox-<target triple>, for macOS arm64/x86_64 and Linux arm64/x86_64, each checked to
 # report v<version> and to pass `pqbox selftest`), the wheels, the npm tarball and SHA256SUMS.
-# The same version then goes, automatically, to:
+# The release job then starts a second run of this workflow (a workflow_dispatch with publish_tag,
+# which GITHUB_TOKEN may trigger), and that run publishes the same version, automatically, to:
 #   - crates.io: pqbox, then pqbox-cli;
 #   - PyPI: abi3 wheels for Linux x86_64/aarch64, macOS x86_64/arm64 and Windows x86_64, plus the
 #     sdist;
@@ -19,13 +20,14 @@ name: Release
 # CI runs from a push to main, or from a workflow_dispatch on main (dependabot-post-merge.yml starts
 # one after a Dependabot auto-merge, whose push starts no workflow).
 # A run releases only the commit CI passed on, and only while main is still at it: if main moved,
-# the run fails before tagging (the CI run of the new main head releases it). The publish jobs
-# start only once the release job has checked that the tag and the GitHub release exist.
-# Publish-only mode: a workflow_dispatch with publish_tag (e.g. v1.0.0) builds and tags nothing. It
-# checks that the tag is on main and has a published GitHub release, then runs the same three
-# publish jobs with that release's assets (wheels, sdist and npm tarball, checked against its
-# SHA256SUMS) and, for crates.io, a checkout of the tag. Every publish job skips what the registry
-# already has, so running either mode again for a published version is safe.
+# the run fails before tagging (the CI run of the new main head releases it). The publish run is
+# started only once the release job has checked that the tag and the GitHub release exist.
+# Publishing happens only in publish-only mode (a workflow_dispatch with publish_tag, e.g. v1.0.0),
+# never in the workflow_run that releases: crates.io trusted publishing refuses OIDC tokens of
+# workflow_run jobs. That mode builds and tags nothing. It checks that the tag is on main and has a
+# published GitHub release, then runs the three publish jobs with that release's assets (wheels,
+# sdist and npm tarball, checked against its SHA256SUMS) and, for crates.io, a checkout of the tag.
+# Every publish job skips what the registry already has, so publishing a tag again is safe.
 on:
   workflow_run:
     workflows: [CI]
@@ -42,8 +44,9 @@ on:
 # Nothing by default: every job asks for the permissions it needs.
 permissions: {}
 
+# Publish runs get their own group: a release run arriving meanwhile must not cancel a pending one.
 concurrency:
-  group: release
+  group: ${{ inputs.publish_tag && format('publish-{0}', inputs.publish_tag) || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -309,8 +312,25 @@ jobs:
           echo "released $tag at $head"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  # Starts the publish run for the new tag. A workflow_dispatch made with GITHUB_TOKEN does start a
+  # run (the documented exception), and it runs on main, the only branch the environments allow.
+  publish:
+    name: Start the publish run
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish_tag="$TAG"
+          echo "started the publish run for $TAG: https://github.com/$GITHUB_REPOSITORY/actions/workflows/release.yml"
+
   # Publish-only mode (workflow_dispatch with publish_tag): checks the tag and its GitHub release,
-  # and hands the release's assets to the publish jobs under the artifact names the build jobs use.
+  # and hands the release's assets to the publish jobs.
   published:
     name: Check the release to publish
     if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
@@ -360,7 +380,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wheel-release
+          name: python-dists
           path: wheels/*
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -371,13 +391,9 @@ jobs:
 
   crates:
     name: Publish to crates.io
-    # Only once the tag and its GitHub release are checked (by the release job, or by the published
-    # job in publish-only mode).
-    needs: [release, published]
-    if: >-
-      !cancelled() &&
-      ((needs.release.result == 'success' && needs.release.outputs.tag != '') ||
-       (needs.published.result == 'success' && needs.published.outputs.tag != ''))
+    # Publish-only mode, once the published job checked the tag and its GitHub release.
+    needs: published
+    if: needs.published.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -385,13 +401,13 @@ jobs:
       # Trusted publishing: crates.io exchanges this OIDC token for a 30-minute publish token.
       id-token: write
     env:
-      TAG: ${{ needs.release.outputs.tag || needs.published.outputs.tag }}
+      TAG: ${{ needs.published.outputs.tag }}
       USER_AGENT: pqbox-release (github.com/maxgfr/pqbox)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The version-bump commit: what the other jobs built, with its version stamped.
-          ref: ${{ needs.release.outputs.tag || needs.published.outputs.tag }}
+          # The version-bump commit: what the release was built from, with its version stamped.
+          ref: ${{ needs.published.outputs.tag }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # Skips a crate whose version crates.io already has, so a re-run (or a crate published by
@@ -440,13 +456,9 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    # Only once the tag and its GitHub release are checked (by the release job, or by the published
-    # job in publish-only mode).
-    needs: [release, published]
-    if: >-
-      !cancelled() &&
-      ((needs.release.result == 'success' && needs.release.outputs.tag != '') ||
-       (needs.published.result == 'success' && needs.published.outputs.tag != ''))
+    # Publish-only mode, once the published job checked the tag and its GitHub release.
+    needs: published
+    if: needs.published.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -455,25 +467,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: wheel-*
+          name: python-dists
           path: wheels
-          merge-multiple: true
-      # --skip-existing: files PyPI already has are skipped, so a re-run does not fail.
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+      # skip-existing: files PyPI already has are skipped, so publishing a tag again does not fail.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          maturin-version: ${{ env.MATURIN }}
-          command: upload
-          args: --non-interactive --skip-existing wheels/*
+          packages-dir: wheels/
+          skip-existing: true
 
   npm:
     name: Publish to npm
-    # Only once the tag and its GitHub release are checked (by the release job, or by the published
-    # job in publish-only mode).
-    needs: [release, published]
-    if: >-
-      !cancelled() &&
-      ((needs.release.result == 'success' && needs.release.outputs.tag != '') ||
-       (needs.published.result == 'success' && needs.published.outputs.tag != ''))
+    # Publish-only mode, once the published job checked the tag and its GitHub release.
+    needs: published
+    if: needs.published.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -481,7 +487,7 @@ jobs:
       # signs the provenance statement with the same identity. No NPM_TOKEN.
       id-token: write
     env:
-      TAG: ${{ needs.release.outputs.tag || needs.published.outputs.tag }}
+      TAG: ${{ needs.published.outputs.tag }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

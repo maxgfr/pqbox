@@ -12,9 +12,11 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
 3. committed to `main` by `scripts/release-commit.sh` (signed by GitHub), tagged `v<version>`,
    and published as a GitHub release with the artifacts and `SHA256SUMS` (one line per asset, by
    file name: what a Homebrew formula downloads and checks);
-4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm, once the release job has
-   checked that the tag and the GitHub release exist and match what was built. Each publish job
-   skips a version the registry already has, so it can run again safely.
+4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm by a second Release run, which
+   the release job starts once it has checked that the tag and the GitHub release exist and match
+   what was built (see [Publish an existing release](#publish-an-existing-release)). Publishing
+   runs apart because crates.io trusted publishing refuses the `workflow_run` trigger the release
+   runs from.
 
 A run releases only the commit CI passed on, and only while `main` is still at it. If `main` moves
 during the run, it fails before tagging and publishes nothing; re-running it would not help, as the
@@ -23,9 +25,9 @@ CI run of the new `main` head starts the next release.
 No registry token is stored in the repository. Each registry trusts this workflow through
 **trusted publishing**: the publish job presents its GitHub OIDC identity (repository, workflow
 file and environment) and receives a short-lived token. Publishing needs no approval: each
-publish job starts as soon as the tag and the GitHub release are checked, in an **environment**
-(`crates-io`, `pypi`, `npm`) that only allows `main`. The environments restrict publishing to
-`main` and scope the OIDC identity each registry trusts.
+publish job starts as soon as the publish run has checked the tag and the GitHub release, in an
+**environment** (`crates-io`, `pypi`, `npm`) that only allows `main`. The environments restrict
+publishing to `main` and scope the OIDC identity each registry trusts.
 
 The semantic-release toolchain is pinned in [`scripts/release/package.json`](scripts/release/package.json)
 and its lockfile, and installed with `npm ci --ignore-scripts`. To update it, change the versions
@@ -43,7 +45,7 @@ a crate or package that already exists. So the first version of `pqbox` and `pqb
 crates.io, and of `pqbox` on npm, is published once from a maintainer's machine, from the tag and
 the GitHub release the first automated release made (`v1.0.0` below). Nothing is stored in GitHub
 for it. PyPI can trust a project before it exists (a pending publisher), so CI makes its first
-publish. Until steps 2 and 4 are done, the crates.io and npm jobs of a release fail, since there
+publish. Until steps 2 and 4 are done, the crates.io and npm jobs of a publish run fail, since there
 is nothing to trust yet; the GitHub release and PyPI are not affected, and step 5 publishes the
 rest.
 
@@ -52,7 +54,7 @@ rest.
 In **Settings → Environments**, create `crates-io`, `pypi` and `npm`. For each one:
 
 - **Deployment branches and tags**: "Selected branches and tags", with the branch `main` (the
-  workflow runs from a `workflow_run` event on `main`, or a `workflow_dispatch` on `main`).
+  publish jobs run from a `workflow_dispatch` on `main`).
 - No required reviewers (publishing is automatic) and no secrets (trusted publishing does not
   use any).
 
@@ -151,16 +153,17 @@ that call for a release).
 ## Publish an existing release
 
 To publish, or publish again, a version that is already tagged and released on GitHub (after a
-registry outage, or for the first release), run Release on `main` with
-`publish_tag`:
+registry outage, or for the first release), run Release on `main` with `publish_tag`:
 
 ```sh
 gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.0.0
 ```
 
-It builds and tags nothing. It checks that the tag is on `main` and has a published GitHub
-release, then runs the three publish jobs: crates.io from a checkout of the tag, PyPI and npm from the release's wheels, sdist and npm tarball, checked
-against its `SHA256SUMS`. Each job skips a version the registry already has.
+This is also the run every release starts once it is tagged. It builds and tags nothing. It
+checks that the tag is on `main` and has a published GitHub release, then runs the three publish
+jobs: crates.io from a checkout of the tag, PyPI (`pypa/gh-action-pypi-publish`) and npm from the
+release's wheels, sdist and npm tarball, checked against its `SHA256SUMS`. Each job skips a
+version the registry already has, so publishing a tag again is safe.
 
 ## Dependency updates
 
