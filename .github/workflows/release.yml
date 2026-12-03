@@ -18,6 +18,9 @@ name: Release
 # from scripts/release/package-lock.json, so every transitive dependency is pinned by hash.
 # CI runs from a push to main, or from a workflow_dispatch on main (dependabot-post-merge.yml starts
 # one after a Dependabot auto-merge, whose push starts no workflow).
+# A run releases only the commit CI passed on, and only while main is still at it: if main moved,
+# the run fails before tagging (the CI run of the new main head releases it). The publish jobs
+# start only once the release job has checked that the tag and the GitHub release exist.
 on:
   workflow_run:
     workflows: [CI]
@@ -37,6 +40,8 @@ env:
   WASM_BINDGEN: 0.2.128
   MATURIN: v1.16.0
   SEMANTIC_RELEASE: scripts/release/node_modules/.bin/semantic-release
+  # The commit CI passed on: every build job checks it out and stamps the version into it.
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   version:
@@ -58,6 +63,14 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # semantic-release releases nothing, and exits 0, when the local branch is behind origin.
+      - name: Check main is still at the commit being released
+        run: |
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$main" != "$RELEASE_SHA" ]; then
+            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: let the CI run of the new main head start Release, or run Release on main (workflow_dispatch)."
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -203,6 +216,9 @@ jobs:
     name: Tag and GitHub release
     needs: [version, cli, wheels, sdist, npm-pack]
     runs-on: ubuntu-latest
+    outputs:
+      # Set only once the tag and the GitHub release are checked: the publish jobs need it.
+      tag: ${{ steps.verify.outputs.tag }}
     permissions:
       contents: write
       # scripts/release-commit.sh gives the version-bump commit the CI statuses main's ruleset
@@ -238,6 +254,14 @@ jobs:
           cat SHA256SUMS
           [ "$(grep -c ' pqbox-[a-z0-9_]*-[a-z]*-[a-z-]*$' SHA256SUMS)" -eq 4 ]
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/release
+      # semantic-release releases nothing, and exits 0, when the local branch is behind origin.
+      - name: Check main is still at the commit being released
+        run: |
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$main" != "$RELEASE_SHA" ]; then
+            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: let the CI run of the new main head start Release, or run Release on main (workflow_dispatch)."
+            exit 1
+          fi
       # Commits the version bump to main (signed by GitHub, through a staging branch: see
       # scripts/release-commit.sh), tags it v<version> and publishes the GitHub release. Commits
       # and tags pushed with GITHUB_TOKEN trigger no workflow, so this does not loop back into CI.
@@ -245,10 +269,41 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_VERSION: ${{ needs.version.outputs.version }}
         run: $SEMANTIC_RELEASE
+      # semantic-release can exit 0 without releasing (if main moved in between), so check that it
+      # did: the bump commit on top of RELEASE_SHA, the tag on it at origin, the GitHub release, and
+      # that the bump commit is exactly what the build jobs built (RELEASE_SHA stamped with VERSION).
+      - id: verify
+        name: Check the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          fail() {
+            echo "::error::$1. Nothing was published to crates.io, PyPI or npm. Start Release again on main (main may have moved during the run)."
+            exit 1
+          }
+          head=$(git rev-parse HEAD)
+          [ "$head" != "$RELEASE_SHA" ] && [ "$(git rev-parse HEAD^)" = "$RELEASE_SHA" ] ||
+            fail "semantic-release made no version-bump commit on $RELEASE_SHA"
+          tagged=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" |
+            awk -v r="refs/tags/$tag" '$2 == r { t = $1 } $2 == r "^{}" { p = $1 } END { print (p ? p : t) }')
+          [ "$tagged" = "$head" ] || fail "the tag $tag is at '${tagged:-nowhere}' on origin, not at the version-bump commit $head"
+          [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false ] ||
+            fail "there is no published GitHub release for $tag"
+          git worktree add --quiet --detach "$RUNNER_TEMP/built" "$RELEASE_SHA"
+          "$RUNNER_TEMP/built/scripts/set-version.sh" "$VERSION"
+          git -C "$RUNNER_TEMP/built" diff --quiet "$head" ||
+            fail "$tag differs from what was built ($RELEASE_SHA with version $VERSION)"
+          echo "released $tag at $head"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   crates:
     name: Publish to crates.io
-    needs: [version, release]
+    # Only once the release job checked the tag and the GitHub release: never asks for approval
+    # otherwise.
+    needs: release
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -258,7 +313,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: v${{ needs.version.outputs.version }}
+          # The version-bump commit: what the other jobs built, with its version stamped.
+          ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
@@ -271,7 +327,10 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: [version, release]
+    # Only once the release job checked the tag and the GitHub release: never asks for approval
+    # otherwise.
+    needs: release
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -291,7 +350,10 @@ jobs:
 
   npm:
     name: Publish to npm
-    needs: [version, release]
+    # Only once the release job checked the tag and the GitHub release: never asks for approval
+    # otherwise.
+    needs: release
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     environment: npm
     permissions:

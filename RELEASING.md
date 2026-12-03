@@ -12,7 +12,12 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
 3. committed to `main` by `scripts/release-commit.sh` (signed by GitHub), tagged `v<version>`,
    and published as a GitHub release with the artifacts and `SHA256SUMS` (one line per asset, by
    file name: what a Homebrew formula downloads and checks);
-4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm.
+4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm, once the release job has
+   checked that the tag and the GitHub release exist and match what was built.
+
+A run releases only the commit CI passed on, and only while `main` is still at it. If `main` moves
+during the run, it fails before tagging and publishes nothing; re-running it would not help, as the
+CI run of the new `main` head starts the next release.
 
 No registry token is stored in the repository. Each registry trusts this workflow through
 **trusted publishing**: the publish job presents its GitHub OIDC identity (repository, workflow
