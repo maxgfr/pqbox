@@ -113,8 +113,12 @@ one releases a new pqbox, whose crates pin their dependencies exactly; the other
 (squash) for patch updates and for minor updates of crates at 1.0 or later and of npm, pip and
 Actions packages. Everything else, including minor bumps of 0.x crates (breaking under Cargo's
 rules, which covers most RustCrypto crates), majors and pre-releases, gets the `needs-review`
-label. A ruleset on `main` holds the merge until every CI job passes. Repository admins and the
-release workflow's own commit bypass it.
+label. The ruleset "main: CI must pass" holds the merge until every CI job passes (the workflow
+refuses to enable auto-merge if `main` requires no check, since `gh pr merge --auto` would then
+merge at once). Repository admins bypass the ruleset, so they can still push to `main`.
+`GITHUB_TOKEN` cannot bypass a ruleset in a personal repository, so `scripts/release-commit.sh`
+makes the version-bump commit on a staging branch, gives it the statuses `main` requires (it only
+changes version numbers of a commit that passed CI), and fast-forwards `main` to it.
 
 A merge made with `GITHUB_TOKEN` starts no workflow, so by default
 [`dependabot-post-merge.yml`](.github/workflows/dependabot-post-merge.yml) waits for the merge and

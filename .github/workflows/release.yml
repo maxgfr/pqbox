@@ -205,6 +205,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # scripts/release-commit.sh gives the version-bump commit the CI statuses main's ruleset
+      # requires, carried over from the commit that passed CI.
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -235,9 +238,9 @@ jobs:
           cat SHA256SUMS
           [ "$(grep -c ' pqbox-[a-z0-9_]*-[a-z]*-[a-z-]*$' SHA256SUMS)" -eq 4 ]
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/release
-      # Commits the version bump to main (signed by GitHub), tags it v<version> and publishes the
-      # GitHub release. Commits and tags pushed with GITHUB_TOKEN trigger no workflow, so this does
-      # not loop back into CI.
+      # Commits the version bump to main (signed by GitHub, through a staging branch: see
+      # scripts/release-commit.sh), tags it v<version> and publishes the GitHub release. Commits
+      # and tags pushed with GITHUB_TOKEN trigger no workflow, so this does not loop back into CI.
       - env:
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_VERSION: ${{ needs.version.outputs.version }}
