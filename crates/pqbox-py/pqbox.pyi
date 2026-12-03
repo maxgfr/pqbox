@@ -76,8 +76,24 @@ def encrypt(
 def decrypt(key: bytes, data: bytes, aad: bytes = b"") -> bytes:
     """Decrypt the output of :func:`encrypt` with the same key and ``aad``."""
 
+HKDF_MAX_LENGTH: Final[int]
+"""Largest HKDF-SHA-256 output, 8160 bytes."""
+
+ARGON2_MAX_M_COST: Final[int]
+"""Default limit on the Argon2id memory cost, 262144 KiB (256 MiB)."""
+
+ARGON2_MAX_T_COST: Final[int]
+"""Default limit on the Argon2id passes, 10."""
+
+ARGON2_MAX_P_COST: Final[int]
+"""Default limit on the Argon2id lanes, 8."""
+
 def hkdf_sha256(ikm: bytes, salt: bytes = b"", info: bytes = b"", length: int = 32) -> bytes:
-    """HKDF-SHA-256 (RFC 5869). ``length`` is at most 8160."""
+    """HKDF-SHA-256 (RFC 5869).
+
+    ``length`` is an ``int`` from 0 to 8160. Any other value raises ``PqboxError`` (code
+    ``"InvalidParams"``) before anything is allocated; a non-``int`` raises ``TypeError``.
+    """
 
 def hmac_sha256(key: bytes, message: bytes) -> bytes:
     """HMAC-SHA-256 (RFC 2104), 32 bytes."""
@@ -103,10 +119,25 @@ def password_hash(
     t_cost: int = 3,
     p_cost: int = 1,
 ) -> str:
-    """Hash a password with Argon2id (memory in KiB) and return a PHC string."""
+    """Hash a password with Argon2id (memory in KiB) and return a PHC string.
 
-def password_verify(password: Union[bytes, str], phc: str) -> bool:
+    Costs above the default limits (``ARGON2_MAX_M_COST``, ``ARGON2_MAX_T_COST``,
+    ``ARGON2_MAX_P_COST``) raise ``PqboxError`` (``"InvalidParams"``), so every hash made here
+    verifies with the default limits.
+    """
+
+def password_verify(
+    password: Union[bytes, str],
+    phc: str,
+    *,
+    max_m_cost: int = 262144,
+    max_t_cost: int = 10,
+    max_p_cost: int = 8,
+) -> bool:
     """Check a password against an Argon2id PHC string.
 
-    Returns ``False`` for a wrong password; raises ``PqboxError`` for a malformed string.
+    Returns ``False`` for a wrong password; raises ``PqboxError`` (``"InvalidPasswordHash"``) for
+    a malformed string or one whose costs exceed the limits. The costs are checked before any
+    memory is allocated. Raise the limits only for PHC strings from a trusted source: at the
+    defaults, one verification uses up to 256 MiB and about a second of CPU.
     """

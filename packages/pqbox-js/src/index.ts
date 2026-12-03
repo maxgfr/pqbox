@@ -225,7 +225,16 @@ export function hash(data: Uint8Array, algorithm: HashAlgorithm = "sha256"): Uin
   return call(() => wasm.hash(data, algorithm));
 }
 
-/** Argon2id costs. Defaults: 64 MiB, 3 passes, 1 lane. */
+/**
+ * Default upper bounds on the Argon2id costs {@link passwordHash} and {@link passwordVerify}
+ * accept: 256 MiB (in KiB), 10 passes, 8 lanes. A PHC string's costs come from whoever wrote it,
+ * so they are checked before any memory is allocated.
+ */
+export const PASSWORD_LIMITS = Object.freeze({ maxMCost: 262144, maxTCost: 10, maxPCost: 8 });
+
+const U32_MAX = 0xffffffff;
+
+/** Argon2id costs. Defaults: 64 MiB, 3 passes, 1 lane; at most 256 MiB, 10 passes, 8 lanes. */
 export interface PasswordHashOptions {
   /** Memory in KiB. */
   mCost?: number;
@@ -235,10 +244,37 @@ export interface PasswordHashOptions {
 
 /** Hashes a password with Argon2id; returns a PHC string. Strings are UTF-8 encoded. */
 export function passwordHash(password: string | Uint8Array, options: PasswordHashOptions = {}): string {
-  return call(() => wasm.passwordHash(bytes(password), options.mCost ?? 65536, options.tCost ?? 3, options.pCost ?? 1));
+  const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
+  const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
+  const p = intOption(options.pCost, 1, U32_MAX, "Argon2 p_cost out of range");
+  return call(() => wasm.passwordHash(bytes(password), m, t, p));
 }
 
-/** Checks a password against a PHC string: `false` on mismatch, throws for an invalid string. */
-export function passwordVerify(password: string | Uint8Array, phc: string): boolean {
-  return call(() => wasm.passwordVerify(bytes(password), phc));
+/**
+ * Cost limits of {@link passwordVerify}, {@link PASSWORD_LIMITS} by default. Raise them only for
+ * PHC strings from a trusted source: at the limits, one verification uses 256 MiB and about a
+ * second of CPU.
+ */
+export interface PasswordVerifyOptions {
+  /** Largest memory cost accepted, in KiB. */
+  maxMCost?: number;
+  /** Largest number of passes accepted. */
+  maxTCost?: number;
+  /** Largest number of lanes accepted. */
+  maxPCost?: number;
+}
+
+/**
+ * Checks a password against a PHC string: `false` on mismatch, throws `PqboxError`
+ * (`InvalidPasswordHash`) for an invalid string or one whose costs exceed the limits.
+ */
+export function passwordVerify(
+  password: string | Uint8Array,
+  phc: string,
+  options: PasswordVerifyOptions = {},
+): boolean {
+  const m = intOption(options.maxMCost, PASSWORD_LIMITS.maxMCost, U32_MAX, "Argon2 maxMCost out of range");
+  const t = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
+  const p = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");
+  return call(() => wasm.passwordVerify(bytes(password), phc, m, t, p));
 }

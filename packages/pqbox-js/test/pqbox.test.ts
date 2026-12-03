@@ -3,6 +3,7 @@ import * as raw from "../src/generated/pqbox_wasm.js";
 import {
   DEFAULT_SUITE,
   HKDF_MAX_LENGTH,
+  PASSWORD_LIMITS,
   PqboxError,
   SUITES,
   type Suite,
@@ -178,6 +179,38 @@ describe("passwords", () => {
     expect(passwordVerify("correct horse", phc)).toBe(true);
     expect(passwordVerify(text("wrong"), phc)).toBe(false);
     expect(codeOf(() => passwordVerify("x", "nope"))).toBe("InvalidPasswordHash");
+  });
+
+  const phcWith = (m: number, t: number, p: number): string =>
+    `$argon2id$v=19$m=${m},t=${t},p=${p}$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`;
+
+  it("refuses PHC strings whose costs exceed the limits, before any work", () => {
+    // Regression: m=4194304 (4 GiB) used to be attempted, growing the module memory until it failed.
+    for (const [m, t, p] of [
+      [4194304, 1, 1],
+      [4194304, 64, 1],
+      [262145, 1, 1],
+      [1024, 11, 1],
+      [1024, 1, 9],
+    ] as const) {
+      const start = Date.now();
+      expect(codeOf(() => passwordVerify("x", phcWith(m, t, p))), `m=${m} t=${t} p=${p}`).toBe("InvalidPasswordHash");
+      expect(Date.now() - start).toBeLessThan(1000);
+    }
+    expect(PASSWORD_LIMITS).toEqual({ maxMCost: 262144, maxTCost: 10, maxPCost: 8 });
+  });
+
+  it("raises the limits only on request and validates the numbers", () => {
+    expect(passwordVerify("x", phcWith(1024, 11, 1), { maxTCost: 11 })).toBe(false);
+    const phc = passwordHash("pw", { mCost: 256, tCost: 1 });
+    expect(passwordVerify("pw", phc, { maxMCost: 256, maxTCost: 1, maxPCost: 1 })).toBe(true);
+    expect(codeOf(() => passwordVerify("pw", phc, { maxMCost: 255 }))).toBe("InvalidPasswordHash");
+    for (const bad of [-1, 0.5, Number.NaN, 2 ** 32]) {
+      expect(codeOf(() => passwordVerify("pw", phc, { maxMCost: bad }))).toBe("InvalidParams");
+      expect(codeOf(() => passwordHash("pw", { mCost: bad }))).toBe("InvalidParams");
+      expect(() => raw.passwordHash(text("pw"), bad, 1, 1)).toThrow(/^InvalidParams: /);
+    }
+    expect(codeOf(() => passwordHash("pw", { mCost: 256, tCost: 11 }))).toBe("InvalidParams");
   });
 
   it("verifies the Argon2 reference PHC string", () => {

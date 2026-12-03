@@ -71,7 +71,7 @@ fingerprint bound in `ctx`.
 | AEAD | XChaCha20-Poly1305 (default), AES-256-GCM | `chacha20poly1305` 0.11.0, `aes-gcm` 0.11.1 |
 | KDF / MAC | HKDF-SHA-256, HMAC-SHA-256 | `hkdf` 0.13.0, `hmac` 0.13.0 |
 | Hash | SHA-256, SHA3-256, BLAKE3 | `sha2` 0.11.1, `sha3` 0.12.0, `blake3` 1.8.9 |
-| Password | Argon2id (64 MiB, t=3, p=1 by default), PHC strings | `argon2` 0.6.0 |
+| Password | Argon2id (64 MiB, t=3, p=1 by default; verification capped at 256 MiB, t=10, p=8), PHC strings | `argon2` 0.6.0 |
 
 Symmetric keys are always 256-bit.
 
@@ -224,6 +224,13 @@ objects stay readable. The body layouts are documented in [`format.rs`](crates/p
   no cryptographically relevant quantum computer is known to exist. Data recorded today, however,
   can be decrypted whenever one appears. Hybrids protect it against that while keeping a classical
   safety net.
+- **Password hash limits.** The costs in a PHC string come from whoever wrote it, so
+  `verify_password` (Python `password_verify`, JavaScript `passwordVerify`) refuses strings above
+  256 MiB, 10 passes or 8 lanes before allocating anything; `hash_password` holds itself to the
+  same limits. At the limits one verification takes 256 MiB and about a second of CPU. To accept
+  more expensive hashes from a trusted source, raise the limits explicitly:
+  `verify_password_with_limits` in Rust, `max_m_cost`/`max_t_cost`/`max_p_cost` in Python,
+  `{ maxMCost, maxTCost, maxPCost }` in JavaScript.
 - Sealed boxes are anonymous; they do not authenticate the sender. Sign the plaintext if the
   recipient needs to know who sent it.
 - Read [THREAT_MODEL.md](THREAT_MODEL.md) for what is and is not protected, and

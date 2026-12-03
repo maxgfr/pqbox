@@ -226,20 +226,37 @@ pub fn hash_named(data: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
 /// Argon2id password hash as a PHC string.
 ///
 /// # Errors
-/// `InvalidParams` for out-of-range costs.
+/// `InvalidParams` for out-of-range costs (including costs above the default limits: 256 MiB,
+/// 10 passes, 8 lanes).
 #[wasm_bindgen(js_name = passwordHash)]
-pub fn password_hash(password: &[u8], m_cost: u32, t_cost: u32, p_cost: u32) -> Result<String, JsError> {
-    let params = password::Params { m_cost, t_cost, p_cost };
+pub fn password_hash(password: &[u8], m_cost: f64, t_cost: f64, p_cost: f64) -> Result<String, JsError> {
+    let params = password::Params {
+        m_cost: int_arg(m_cost, u32::MAX, "Argon2 m_cost out of range")?,
+        t_cost: int_arg(t_cost, u32::MAX, "Argon2 t_cost out of range")?,
+        p_cost: int_arg(p_cost, u32::MAX, "Argon2 p_cost out of range")?,
+    };
     password::hash_password(password, params, &mut rng()).map_err(err)
 }
 
-/// Checks a password: `false` on mismatch, an error for an invalid hash string.
+/// Checks a password: `false` on mismatch, an error for an invalid hash string or one whose costs
+/// exceed the given limits (checked before any memory is allocated).
 ///
 /// # Errors
-/// `InvalidPasswordHash`.
+/// `InvalidPasswordHash`, or `InvalidParams` for limits that are not integers in `0..=2^32-1`.
 #[wasm_bindgen(js_name = passwordVerify)]
-pub fn password_verify(password: &[u8], phc: &str) -> Result<bool, JsError> {
-    match password::verify_password(password, phc) {
+pub fn password_verify(
+    password: &[u8],
+    phc: &str,
+    max_m_cost: f64,
+    max_t_cost: f64,
+    max_p_cost: f64,
+) -> Result<bool, JsError> {
+    let limits = password::Limits {
+        max_m_cost: int_arg(max_m_cost, u32::MAX, "Argon2 maxMCost out of range")?,
+        max_t_cost: int_arg(max_t_cost, u32::MAX, "Argon2 maxTCost out of range")?,
+        max_p_cost: int_arg(max_p_cost, u32::MAX, "Argon2 maxPCost out of range")?,
+    };
+    match password::verify_password_with_limits(password, phc, limits) {
         Ok(()) => Ok(true),
         Err(Error::PasswordMismatch) => Ok(false),
         Err(e) => Err(err(e)),

@@ -147,4 +147,6 @@ For everything else, use `pqbox-max`.
   up to the application. The CLI writes secret keys with mode 0600 and leaves the rest to you.
 - **Metadata.** Object sizes reveal the suite and roughly the plaintext length; pqbox does no
   padding.
-- **Password hashing** slows down brute force but does not save weak passwords.
+- **Password hashing** slows down brute force but does not save weak passwords. Verifying a PHC
+  string from an untrusted source costs at most 256 MiB and about a second of CPU with the
+  default limits (more if the caller raises them); rate-limit verification attempts.

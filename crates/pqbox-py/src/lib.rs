@@ -234,20 +234,50 @@ fn hash_data<'py>(py: Python<'py>, data: &[u8], algorithm: &str) -> PyResult<Bou
     Ok(bytes(py, &hash::hash(alg, data)))
 }
 
+fn cost_arg(value: Option<&Bound<'_, PyAny>>, default: u32, what: &'static str) -> PyResult<u32> {
+    match value {
+        None => Ok(default),
+        Some(v) => u32::try_from(int_arg(v, u64::from(u32::MAX), what)?).map_err(|_| err(Error::InvalidParams(what))),
+    }
+}
+
 #[pyfunction]
-#[pyo3(signature = (password, m_cost = password::DEFAULT_M_COST, t_cost = password::DEFAULT_T_COST, p_cost = password::DEFAULT_P_COST))]
-fn password_hash(py: Python<'_>, password: Password, m_cost: u32, t_cost: u32, p_cost: u32) -> PyResult<String> {
+#[pyo3(signature = (password, m_cost = None, t_cost = None, p_cost = None))]
+fn password_hash(
+    py: Python<'_>,
+    password: Password,
+    m_cost: Option<&Bound<'_, PyAny>>,
+    t_cost: Option<&Bound<'_, PyAny>>,
+    p_cost: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    let params = password::Params {
+        m_cost: cost_arg(m_cost, password::DEFAULT_M_COST, "Argon2 m_cost out of range")?,
+        t_cost: cost_arg(t_cost, password::DEFAULT_T_COST, "Argon2 t_cost out of range")?,
+        p_cost: cost_arg(p_cost, password::DEFAULT_P_COST, "Argon2 p_cost out of range")?,
+    };
     let pw = password.into_bytes();
-    let params = password::Params { m_cost, t_cost, p_cost };
     py.detach(|| password::hash_password(&pw, params, &mut rng()))
         .map_err(err)
 }
 
 #[pyfunction]
-fn password_verify(py: Python<'_>, password: Password, phc: &str) -> PyResult<bool> {
+#[pyo3(signature = (password, phc, *, max_m_cost = None, max_t_cost = None, max_p_cost = None))]
+fn password_verify(
+    py: Python<'_>,
+    password: Password,
+    phc: &str,
+    max_m_cost: Option<&Bound<'_, PyAny>>,
+    max_t_cost: Option<&Bound<'_, PyAny>>,
+    max_p_cost: Option<&Bound<'_, PyAny>>,
+) -> PyResult<bool> {
+    let limits = password::Limits {
+        max_m_cost: cost_arg(max_m_cost, password::MAX_M_COST, "Argon2 max_m_cost out of range")?,
+        max_t_cost: cost_arg(max_t_cost, password::MAX_T_COST, "Argon2 max_t_cost out of range")?,
+        max_p_cost: cost_arg(max_p_cost, password::MAX_P_COST, "Argon2 max_p_cost out of range")?,
+    };
     let pw = password.into_bytes();
     let phc = phc.to_owned();
-    match py.detach(|| password::verify_password(&pw, &phc)) {
+    match py.detach(|| password::verify_password_with_limits(&pw, &phc, limits)) {
         Ok(()) => Ok(true),
         Err(Error::PasswordMismatch) => Ok(false),
         Err(e) => Err(err(e)),
@@ -264,6 +294,10 @@ fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
         (Suite::XWing.name(), Suite::Max.name(), Suite::Paranoid.name()),
     )?;
     m.add("DEFAULT_SUITE", Suite::default().name())?;
+    m.add("HKDF_MAX_LENGTH", kdf::HKDF_MAX_LEN)?;
+    m.add("ARGON2_MAX_M_COST", password::MAX_M_COST)?;
+    m.add("ARGON2_MAX_T_COST", password::MAX_T_COST)?;
+    m.add("ARGON2_MAX_P_COST", password::MAX_P_COST)?;
     m.add("PqboxError", m.py().get_type::<PqboxError>())?;
     m.add_function(wrap_pyfunction!(kem_keygen, m)?)?;
     m.add_function(wrap_pyfunction!(kem_encapsulate, m)?)?;

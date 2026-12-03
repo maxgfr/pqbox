@@ -1,5 +1,7 @@
 """Tests of the pqbox Python bindings."""
 
+import time
+
 import pytest
 
 import pqbox
@@ -228,3 +230,51 @@ def test_password():
     # Argon2 reference implementation vector (also in the Rust KATs).
     ref = "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4"
     assert pqbox.password_verify(b"password", ref)
+
+
+PHC_SALT = "c29tZXNhbHRzb21lc2FsdA"
+PHC_HASH = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+
+def phc_with(m, t, p):
+    return f"$argon2id$v=19$m={m},t={t},p={p}${PHC_SALT}${PHC_HASH}"
+
+
+@pytest.mark.parametrize(
+    "m,t,p", [(4194304, 64, 1), (262145, 1, 1), (1024, 11, 1), (1024, 1, 9), (2**32 - 1, 1, 1)]
+)
+def test_password_verify_refuses_costs_above_the_limits(m, t, p):
+    # Regression: m=4194304,t=64 (4 GiB, about two minutes of CPU) used to be verified.
+    start = time.monotonic()
+    with pytest.raises(PqboxError) as exc:
+        pqbox.password_verify("x", phc_with(m, t, p))
+    assert exc.value.code == "InvalidPasswordHash"
+    assert time.monotonic() - start < 1.0
+
+
+def test_password_limits_opt_in_and_argument_checks():
+    assert (pqbox.ARGON2_MAX_M_COST, pqbox.ARGON2_MAX_T_COST, pqbox.ARGON2_MAX_P_COST) == (
+        262144,
+        10,
+        8,
+    )
+    # Raising a limit explicitly lets a more expensive string be checked.
+    assert not pqbox.password_verify("x", phc_with(1024, 11, 1), max_t_cost=11)
+    phc = pqbox.password_hash("pw", m_cost=256, t_cost=1)
+    assert pqbox.password_verify("pw", phc, max_m_cost=256, max_t_cost=1, max_p_cost=1)
+    with pytest.raises(PqboxError) as exc:
+        pqbox.password_verify("pw", phc, max_m_cost=255)
+    assert exc.value.code == "InvalidPasswordHash"
+    for bad in (-1, 2**32, 2**64):
+        with pytest.raises(PqboxError) as exc:
+            pqbox.password_verify("pw", phc, max_m_cost=bad)
+        assert exc.value.code == "InvalidParams"
+        with pytest.raises(PqboxError) as exc:
+            pqbox.password_hash("pw", m_cost=bad)
+        assert exc.value.code == "InvalidParams"
+    # Hashing is held to the same default limits, so every hash it makes verifies by default.
+    with pytest.raises(PqboxError) as exc:
+        pqbox.password_hash("pw", m_cost=256, t_cost=11)
+    assert exc.value.code == "InvalidParams"
+    with pytest.raises(TypeError):
+        pqbox.password_hash("pw", m_cost="256")
