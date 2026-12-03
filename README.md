@@ -10,7 +10,7 @@ McEliece. pqbox only adds the hybrid combiners, the composite signature framing 
 wire format.
 
 - **Rust:** crate [`pqbox`](crates/pqbox-core) (sans-IO, `#![forbid(unsafe_code)]`) and the CLI [`pqbox-cli`](crates/pqbox-cli).
-- **Python:** package `pqbox` on PyPI, built with PyO3 (abi3, Python ≥ 3.9).
+- **Python:** package `pqbox` on PyPI, built with PyO3 (abi3, Python ≥ 3.10).
 - **JavaScript / TypeScript:** package `pqbox` on npm, built with WebAssembly (Node ≥ 20 and browsers, ESM, synchronous API).
 
 ## Suites
@@ -130,7 +130,7 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 ```sh
 cargo add pqbox                 # Rust library (add `--features paranoid` for pqbox-paranoid)
 cargo install pqbox-cli         # `pqbox` command (same feature)
-pip install pqbox               # Python ≥ 3.9
+pip install pqbox               # Python ≥ 3.10
 npm install pqbox               # Node ≥ 20, browsers
 ```
 

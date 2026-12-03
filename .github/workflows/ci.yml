@@ -110,8 +110,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # abi3: one wheel for every CPython >= 3.9; test the oldest and the newest.
-        python: ["3.9", "3.14"]
+        # abi3: one wheel for every CPython >= 3.10; test the oldest and the newest.
+        python: ["3.10", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
