@@ -17,6 +17,12 @@ lto = true
 codegen-units = 1
 strip = true
 
+# Benchmarks keep their symbols: Callgrind (the gungraun instruction counts) finds the benchmark
+# functions by name, and measures nothing in a stripped binary.
+[profile.bench]
+debug = true
+strip = false
+
 # Size-optimized WebAssembly: `cargo build -p pqbox-wasm --profile wasm --target wasm32-unknown-unknown`.
 [profile.wasm]
 inherits = "release"

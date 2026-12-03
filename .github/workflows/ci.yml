@@ -225,5 +225,12 @@ jobs:
         env:
           COMPARE: ${{ steps.base.outputs.found == 'true' && '--baseline=base --callgrind-limits=ir=10%' || '' }}
         run: |
+          set -o pipefail # keep cargo's exit code through tee
           # shellcheck disable=SC2086 # $COMPARE holds several arguments
-          cargo bench --locked -p pqbox --bench instructions -- $COMPARE
+          cargo bench --locked -p pqbox --bench instructions -- $COMPARE | tee "$RUNNER_TEMP/instructions.txt"
+          # A benchmark Callgrind could not find (no symbols) counts 0 instructions, which never
+          # regresses: refuse that instead of passing silently.
+          if sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/instructions.txt" | grep -Eq 'Instructions: +0\|'; then
+            echo "::error::a benchmark counted 0 instructions: Callgrind did not measure it"
+            exit 1
+          fi
