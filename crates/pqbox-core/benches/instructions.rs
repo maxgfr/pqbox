@@ -4,7 +4,7 @@
 //! input, the randomness included, comes from a fixed seed, so CI can compare a pull request with
 //! its base branch and fail on a regression (see the `perf` job in `.github/workflows/ci.yml`).
 //!
-//! Needs x86_64 Linux, Valgrind and `gungraun-runner` 0.20.1 (under Valgrind on aarch64 the
+//! Needs Linux on x86-64, Valgrind and `gungraun-runner` 0.20.1 (under Valgrind on arm64 the
 //! benchmarks stop with SIGILL): `cargo bench -p pqbox --bench instructions`. In a container,
 //! Valgrind also needs the `personality` system call (`--security-opt seccomp=unconfined`).
 

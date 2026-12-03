@@ -9,7 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
-[dependencies]
+# Everything is a dev-dependency: only the benchmark uses these crates.
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
 # The RustCrypto crates at pqbox's exact versions.
 ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
@@ -22,16 +24,13 @@ libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["m
 aws-lc-rs = "=1.19.0"
 
 # libcrux's vectorized code: NEON on aarch64, AVX2 on x86_64 (picked at run time when the CPU has it).
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+[target.'cfg(target_arch = "aarch64")'.dev-dependencies]
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["simd128"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["simd128"] }
 
-[target.'cfg(target_arch = "x86_64")'.dependencies]
+[target.'cfg(target_arch = "x86_64")'.dev-dependencies]
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["simd256"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["simd256"] }
-
-[dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
 
 [[bench]]
 name = "backends"
