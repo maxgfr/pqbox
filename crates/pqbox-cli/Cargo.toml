@@ -15,7 +15,7 @@ name = "pqbox"
 path = "src/main.rs"
 
 [dependencies]
-pqbox = { path = "../pqbox-core", version = "=0.1.0" }
+pqbox = { path = "../pqbox-core", version = "=1.0.0" }
 clap = { version = "4.6.10", features = ["derive"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }

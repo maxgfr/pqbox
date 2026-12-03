@@ -5,7 +5,7 @@ exclude = ["crates/pqbox-core/fuzz"]
 default-members = ["crates/pqbox-core", "crates/pqbox-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maxgfr/pqbox"
