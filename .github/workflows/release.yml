@@ -16,6 +16,8 @@ name: Release
 # identity, no long-lived secret) from a protected environment: crates-io, pypi and npm. The
 # one-time setup is in RELEASING.md. semantic-release and its plugins are installed with `npm ci`
 # from scripts/release/package-lock.json, so every transitive dependency is pinned by hash.
+# CI runs from a push to main, or from a workflow_dispatch on main (dependabot-post-merge.yml starts
+# one after a Dependabot auto-merge, whose push starts no workflow).
 on:
   workflow_run:
     workflows: [CI]
@@ -42,7 +44,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:

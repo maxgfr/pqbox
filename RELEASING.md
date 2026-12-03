@@ -101,3 +101,23 @@ reads them any more.
 **Actions → Release → Run workflow** on `main` runs the same pipeline (it still needs commits
 that call for a release, and the environment approvals).
 
+## Dependency updates
+
+[Dependabot](.github/dependabot.yml) checks Cargo, npm (`packages/pqbox-js`, `scripts/release`),
+pip (`crates/pqbox-py`) and GitHub Actions every day, three days after a release at the earliest,
+with the RustCrypto crates in one group. Runtime Rust updates are `fix(deps)` commits, so merging
+one releases a new pqbox, whose crates pin their dependencies exactly; the others are `chore` or
+`ci` commits that release nothing.
+
+[`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) enables auto-merge
+(squash) for patch updates and for minor updates of crates at 1.0 or later and of npm, pip and
+Actions packages. Everything else, including minor bumps of 0.x crates (breaking under Cargo's
+rules, which covers most RustCrypto crates), majors and pre-releases, gets the `needs-review`
+label. A ruleset on `main` holds the merge until every CI job passes. Repository admins and the
+release workflow's own commit bypass it.
+
+A merge made with `GITHUB_TOKEN` starts no workflow, so by default
+[`dependabot-post-merge.yml`](.github/workflows/dependabot-post-merge.yml) waits for the merge and
+starts CI on `main` itself; Release follows that CI run as usual. To have the merge push trigger
+CI directly instead, store a GitHub App or fine-grained token (contents and pull requests: write)
+as the Dependabot secret `DEPENDABOT_AUTOMERGE_TOKEN`.

@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Started on main by dependabot-post-merge.yml after a Dependabot auto-merge, whose push starts
+  # no workflow on its own.
+  workflow_dispatch:
 
 permissions:
   contents: read

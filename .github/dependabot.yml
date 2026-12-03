@@ -1,0 +1,137 @@
+# Dependency updates (replaces Renovate). .github/workflows/dependabot-automerge.yml merges patch
+# updates, and minor updates of crates at 1.0 or later and of npm, pip and Actions packages, once
+# CI is green; everything else (0.x minor bumps, which are breaking, and majors) is labelled
+# needs-review.
+#
+# Commit messages are conventional: runtime Rust dependencies are `fix(deps)`, so that
+# semantic-release publishes a new pqbox (the crates pin them exactly, and the wheels, the npm
+# package and the binaries embed them); everything else is a `chore` or `ci` commit that releases
+# nothing.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: daily
+    # A new version is only proposed three days after it is published (security updates are not
+    # delayed), so a compromised release has time to be noticed and yanked.
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
+    groups:
+      rustcrypto:
+        patterns:
+          - ml-kem
+          - ml-dsa
+          - x-wing
+          - slh-dsa
+          - classic-mceliece-rust
+          - p384
+          - elliptic-curve
+          - ecdsa
+          - primeorder
+          - crypto-bigint
+          - ed25519-dalek
+          - x25519-dalek
+          - curve25519-dalek
+          - chacha20poly1305
+          - chacha20
+          - poly1305
+          - aes-gcm
+          - aes
+          - ghash
+          - aead
+          - cipher
+          - hkdf
+          - hmac
+          - digest
+          - sha2
+          - sha3
+          - keccak
+          - blake3
+          - argon2
+          - password-hash
+          - signature
+          - kem
+          - subtle
+          - zeroize
+          - rand_core
+          - getrandom
+          - base64ct
+          - crypto-common
+      # Must match the wasm-bindgen CLI pinned in ci.yml and release.yml: always reviewed.
+      wasm-bindgen:
+        patterns:
+          - wasm-bindgen
+          - js-sys
+      # The unpublished backend comparison in bench/compare.
+      bench-compare:
+        patterns:
+          - libcrux-*
+          - aws-lc-*
+      dev-tooling:
+        dependency-type: development
+      bindings-and-cli:
+        patterns:
+          - pyo3
+          - clap
+          - serde_json
+          - thiserror
+
+  - package-ecosystem: npm
+    directory: /packages/pqbox-js
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      dev-tooling:
+        patterns: ["*"]
+
+  # The pinned semantic-release toolchain of release.yml.
+  - package-ecosystem: npm
+    directory: /scripts/release
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      release-tooling:
+        patterns: ["*"]
+
+  # maturin, the build backend in pyproject.toml.
+  - package-ecosystem: pip
+    directory: /crates/pqbox-py
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      dev-tooling:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]

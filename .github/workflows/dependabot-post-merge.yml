@@ -1,0 +1,62 @@
+name: Dependabot post-merge CI
+
+# An auto-merge enabled with GITHUB_TOKEN (dependabot-automerge.yml, when no
+# DEPENDABOT_AUTOMERGE_TOKEN secret is set) merges as github-actions, and GitHub starts no
+# workflow for that push: main would get neither CI nor Release. When CI passes on a Dependabot
+# pull request, this waits for the auto-merge, and if no CI run started for the merge commit, it
+# starts CI on main by hand (workflow_dispatch is the one event GITHUB_TOKEN may trigger). Release
+# then follows that CI run as it follows a push.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: Run CI on main after the merge
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Wait for the merge, then start CI on main if nothing did
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --state all --json number,author \
+            --jq '[.[] | select(.author.login | test("dependabot"))][0].number // empty')
+          [ -n "$pr" ] || { echo "no Dependabot pull request for $BRANCH"; exit 0; }
+          # Auto-merge fires once every required check passes, usually within a minute.
+          for _ in $(seq 60); do
+            read -r state auto sha < <(gh pr view "$pr" \
+              --json state,autoMergeRequest,mergeCommit \
+              --jq '"\(.state) \(.autoMergeRequest != null) \(.mergeCommit.oid // "-")"')
+            case "$state" in
+              MERGED) break ;;
+              CLOSED) echo "#$pr was closed without merging"; exit 0 ;;
+            esac
+            [ "$auto" = true ] || { echo "#$pr has no auto-merge enabled"; exit 0; }
+            sleep 20
+          done
+          [ "$state" = MERGED ] || { echo "#$pr is still not merged"; exit 0; }
+          echo "#$pr merged as $sha"
+          # A merge made with a token that triggers workflows has its own push run.
+          sleep 30
+          runs=$(gh run list --workflow ci.yml --commit "$sha" --json event --jq 'length')
+          if [ "$runs" -gt 0 ]; then
+            echo "CI already ran for $sha"
+          else
+            gh workflow run ci.yml --ref main
+            echo "started CI on main"
+          fi
