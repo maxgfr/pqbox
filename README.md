@@ -192,6 +192,11 @@ pqbox info alice.pub
 Keys, boxes and signatures are base64 text by default, or raw bytes with `--raw`. Both forms are
 accepted as input.
 
+Secret keys and decrypted plaintext written to a file get mode 0600 on Unix. Every file is written
+atomically (a temporary file in the same directory, flushed, then renamed into place), so
+`keygen --force` or `open -o` over an existing world-readable file never leaves the secret readable
+by others.
+
 ## Wire format
 
 Every object is `"PQB" ‖ version (0x01) ‖ type ‖ suite ‖ body`. Types: KEM public key `0x01`,

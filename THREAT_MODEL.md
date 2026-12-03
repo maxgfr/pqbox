@@ -144,7 +144,10 @@ For everything else, use `pqbox-max`.
 - **Randomness.** pqbox uses the operating system CSPRNG (`getrandom`; `crypto.getRandomValues` in
   JavaScript). A broken or predictable system RNG breaks every scheme.
 - **Key management.** Storing, distributing and revoking keys, and authenticating public keys, is
-  up to the application. The CLI writes secret keys with mode 0600 and leaves the rest to you.
+  up to the application. The CLI writes secret keys and decrypted plaintext (`open -o`) with mode 0600: each goes to a
+  new temporary file in the target directory, created with mode 0600, flushed to disk and then
+  renamed over the target, so it never exists with wider permissions, even when it replaces a
+  world-readable file. The rest is up to you.
 - **Metadata.** Object sizes reveal the suite and roughly the plaintext length; pqbox does no
   padding.
 - **Password hashing** slows down brute force but does not save weak passwords. Verifying a PHC

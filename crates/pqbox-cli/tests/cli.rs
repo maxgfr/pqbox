@@ -153,6 +153,87 @@ fn secret_key_is_private_and_not_overwritten() {
     ok(&["keygen", "sign", "-o", s(&prefix), "--force"], b"");
 }
 
+#[cfg(unix)]
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+fn world_readable(p: &Path, contents: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(p, contents).unwrap();
+    fs::set_permissions(p, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// Every entry of a directory, sorted (to spot leftover temporary files).
+fn entries(dir: &TempDir) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Regression: `keygen --force` truncated an existing 0644 `.sec` in place and kept 0644.
+#[cfg(unix)]
+#[test]
+fn keygen_force_replaces_a_world_readable_secret_key_with_a_private_one() {
+    let dir = TempDir::new();
+    let prefix = dir.path("k");
+    world_readable(&dir.path("k.sec"), b"old secret");
+    world_readable(&dir.path("k.pub"), b"old public");
+    let again = run(&["keygen", "kem", "-o", s(&prefix)], b"");
+    assert_eq!(again.status.code(), Some(2), "existing files need --force");
+    assert_eq!(fs::read(dir.path("k.sec")).unwrap(), b"old secret");
+    ok(&["keygen", "kem", "-o", s(&prefix), "--force"], b"");
+    assert_eq!(mode(&dir.path("k.sec")), 0o600);
+    assert_ne!(fs::read(dir.path("k.sec")).unwrap(), b"old secret");
+    assert_eq!(entries(&dir), ["k.pub", "k.sec"]);
+    // The new key works.
+    let sealed = ok(&["seal", "--to", s(&dir.path("k.pub"))], b"hi");
+    assert_eq!(ok(&["open", "--key", s(&dir.path("k.sec"))], &sealed), b"hi");
+}
+
+/// Regression: `open -o` wrote the plaintext with the umask's permissions (usually 0644), and
+/// kept the permissions of a file it overwrote.
+#[cfg(unix)]
+#[test]
+fn open_writes_plaintext_with_mode_0600() {
+    let dir = TempDir::new();
+    ok(&["keygen", "kem", "-o", s(&dir.path("k"))], b"");
+    let sealed = ok(&["seal", "--to", s(&dir.path("k.pub"))], b"plaintext");
+    let fresh = dir.path("fresh.txt");
+    ok(&["open", "--key", s(&dir.path("k.sec")), "-o", s(&fresh)], &sealed);
+    assert_eq!(fs::read(&fresh).unwrap(), b"plaintext");
+    assert_eq!(mode(&fresh), 0o600);
+    let existing = dir.path("existing.txt");
+    world_readable(&existing, b"previous contents");
+    ok(&["open", "--key", s(&dir.path("k.sec")), "-o", s(&existing)], &sealed);
+    assert_eq!(fs::read(&existing).unwrap(), b"plaintext");
+    assert_eq!(mode(&existing), 0o600);
+    // A failed open leaves the previous file and no temporary file behind.
+    let out = run(
+        &["open", "--key", s(&dir.path("k.sec")), "-o", s(&existing)],
+        b"garbage",
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read(&existing).unwrap(), b"plaintext");
+    assert_eq!(entries(&dir), ["existing.txt", "fresh.txt", "k.pub", "k.sec"]);
+}
+
+#[test]
+fn keygen_refuses_before_writing_when_the_public_key_exists() {
+    let dir = TempDir::new();
+    fs::write(dir.path("k.pub"), b"someone else's key").unwrap();
+    let out = run(&["keygen", "sign", "-o", s(&dir.path("k"))], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already exists"));
+    assert_eq!(entries(&dir), ["k.pub"]);
+    assert_eq!(fs::read(dir.path("k.pub")).unwrap(), b"someone else's key");
+}
+
 fn sign_verify(suite: &str) {
     let dir = TempDir::new();
     ok(&["keygen", "sign", "--suite", suite, "-o", s(&dir.path("s"))], b"");

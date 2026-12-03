@@ -31,7 +31,7 @@ enum KeyType {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Generate a key pair: writes PREFIX.pub and PREFIX.sec.
+    /// Generate a key pair: writes PREFIX.pub and PREFIX.sec (mode 0600).
     Keygen {
         /// Key type.
         #[arg(value_enum)]
@@ -72,7 +72,7 @@ enum Command {
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
         input: String,
-        /// Output file ("-" for stdout).
+        /// Output file ("-" for stdout). A file is replaced atomically and gets mode 0600.
         #[arg(short, long, default_value = "-")]
         output: String,
     },
@@ -153,13 +153,90 @@ fn read_input(path: &str) -> Res<Vec<u8>> {
     Ok(buf)
 }
 
-fn write_output(path: &str, data: &[u8]) -> Res<()> {
+/// Writes to stdout (`-`) or to a file through [`write_file`], replacing any existing file.
+/// `secret` outputs (decrypted plaintext) get mode 0600.
+fn write_output(path: &str, data: &[u8], secret: bool) -> Res<()> {
     if path == "-" {
         let mut out = io::stdout().lock();
         out.write_all(data)?;
         out.flush()?;
+        Ok(())
     } else {
-        fs::write(path, data).map_err(|e| format!("{path}: {e}"))?;
+        write_file(Path::new(path), data, secret, true)
+    }
+}
+
+/// Creates a fresh temporary file next to `path`, with mode 0600 on Unix when `secret`.
+fn create_temp(path: &Path, secret: bool) -> io::Result<(PathBuf, File)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let mut attempts = 0;
+    loop {
+        let mut tmp_name = std::ffi::OsString::from(".");
+        tmp_name.push(name);
+        tmp_name.push(format!(".{:016x}.tmp", rand_core::Rng::next_u64(&mut rng())));
+        let tmp = dir.join(tmp_name);
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if secret {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = secret;
+        match opts.open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempts < 8 => attempts += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Writes `data` to `path` atomically: into a new temporary file in the same directory (mode 0600
+/// from its creation when `secret`), flushed to disk, then renamed over `path`. Without
+/// `overwrite`, the file is linked into place only if `path` does not exist yet.
+///
+/// A secret therefore never sits on disk with wider permissions than 0600, even when it replaces
+/// an existing file that had them, and a crash leaves either the old file or the complete new one.
+fn write_file(path: &Path, data: &[u8], secret: bool, overwrite: bool) -> Res<()> {
+    let describe = |e: io::Error| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            Failure::from(format!("{} already exists (use --force to overwrite)", path.display()))
+        } else {
+            Failure::from(format!("{}: {e}", path.display()))
+        }
+    };
+    let (tmp, mut file) = create_temp(path, secret).map_err(describe)?;
+    let written = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    let placed = written.and_then(|()| {
+        if overwrite {
+            fs::rename(&tmp, path)
+        } else {
+            // hard_link fails with AlreadyExists instead of replacing the target. Filesystems
+            // without hard links fall back to a rename after an existence check.
+            match fs::hard_link(&tmp, path) {
+                Ok(()) => fs::remove_file(&tmp),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+                Err(_) if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(_) => fs::rename(&tmp, path),
+            }
+        }
+    });
+    if let Err(e) = placed {
+        let _ = fs::remove_file(&tmp);
+        return Err(describe(e));
+    }
+    // Persist the rename itself (best effort: not every platform can sync a directory).
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = File::open(dir).and_then(|d| d.sync_all());
     }
     Ok(())
 }
@@ -191,30 +268,6 @@ fn read_object(path: &Path) -> Res<Zeroizing<Vec<u8>>> {
     Ok(Zeroizing::new(decode(&data)?))
 }
 
-fn create_new(path: &Path, force: bool, secret: bool) -> Res<File> {
-    let mut opts = OpenOptions::new();
-    opts.write(true);
-    if force {
-        opts.create(true).truncate(true);
-    } else {
-        opts.create_new(true);
-    }
-    #[cfg(unix)]
-    if secret {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    opts.open(path).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            Failure::from(format!("{} already exists (use --force to overwrite)", path.display()))
-        } else {
-            Failure::from(format!("{}: {e}", path.display()))
-        }
-    })
-}
-
 fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
     let mut s = prefix.as_os_str().to_owned();
     s.push(".");
@@ -236,10 +289,16 @@ fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res
     };
     let pub_path = with_ext(out, "pub");
     let sec_path = with_ext(out, "sec");
-    let mut sec_file = create_new(&sec_path, force, true)?;
-    let mut pub_file = create_new(&pub_path, force, false)?;
-    sec_file.write_all(&Zeroizing::new(encode(&secret, raw)))?;
-    pub_file.write_all(&encode(&public, raw))?;
+    if !force {
+        // Refuse before writing anything, so a clash on the public key leaves no secret behind.
+        for p in [&sec_path, &pub_path] {
+            if p.symlink_metadata().is_ok() {
+                return Err(format!("{} already exists (use --force to overwrite)", p.display()).into());
+            }
+        }
+    }
+    write_file(&sec_path, &Zeroizing::new(encode(&secret, raw)), true, force)?;
+    write_file(&pub_path, &encode(&public, raw), false, force)?;
     eprintln!("wrote {} and {} ({suite})", pub_path.display(), sec_path.display());
     Ok(())
 }
@@ -257,13 +316,13 @@ fn run(cli: Cli) -> Res<()> {
             let pk = kem::PublicKey::from_bytes(&read_object(&to)?)?;
             let pt = Zeroizing::new(read_input(&input)?);
             let sealed = pqbox::seal(&pk, &pt, &mut rng())?;
-            write_output(&output, &encode(&sealed, raw))
+            write_output(&output, &encode(&sealed, raw), false)
         }
         Command::Open { key, input, output } => {
             let sk = kem::SecretKey::from_bytes(&read_object(&key)?)?;
             let sealed = decode(&read_input(&input)?)?;
             let pt = Zeroizing::new(pqbox::open(&sk, &sealed)?);
-            write_output(&output, &pt)
+            write_output(&output, &pt, true)
         }
         Command::Sign {
             key,
@@ -274,7 +333,7 @@ fn run(cli: Cli) -> Res<()> {
             let sk = sign::SecretKey::from_bytes(&read_object(&key)?)?;
             let msg = read_input(&input)?;
             let sig = sk.sign(&msg, &mut rng())?;
-            write_output(&output, &encode(&sig.to_bytes(), raw))
+            write_output(&output, &encode(&sig.to_bytes(), raw), false)
         }
         Command::Verify { key, sig, input } => {
             let pk = sign::PublicKey::from_bytes(&read_object(&key)?)?;
