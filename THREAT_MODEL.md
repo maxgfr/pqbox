@@ -82,6 +82,10 @@ For everything else, use `pqbox-max`.
     evaluated;
   - the message representative binds the suite label, the domain `pqbox/v1/sig` and the signer's
     public key fingerprint.
+  - they are strongly unforgeable (non-malleable): Ed25519 is verified strictly and ECDSA
+    signatures must be low-`s`, so a valid signature cannot be turned into another valid
+    signature of the same message (which matters to anyone who uses signatures as identifiers,
+    for example to deduplicate or to detect replays).
 - **Sealed boxes:**
   - each box uses a fresh KEM encapsulation and a random XChaCha20-Poly1305 nonce;
   - the HKDF info binds the header (suite), the KEM ciphertext and the recipient key fingerprint;

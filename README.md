@@ -53,8 +53,14 @@ Signatures follow the IETF composite ML-DSA draft (draft-ietf-lamps-pq-composite
 message representative is `"CompositeAlgorithmSignatures2025" ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)`,
 using the draft's labels for `xwing` and `pqbox-max` and a pqbox-specific label for
 `pqbox-paranoid`. The deviations are documented in [`sign.rs`](crates/pqbox-core/src/sign.rs):
-pqbox's own encodings instead of ASN.1, a fixed-length ECDSA `r‖s`, and the signer's key
+pqbox's own encodings instead of ASN.1, a fixed-length low-`s` ECDSA `r‖s`, and the signer's key
 fingerprint bound in `ctx`.
+
+Composite signatures are **strongly unforgeable** (SUF-CMA): nobody can produce a second valid
+signature of a message that was signed, not just a signature of a new message. Every component
+has a single valid encoding per signing operation: ML-DSA and SLH-DSA are designed to be strongly
+unforgeable, Ed25519 is verified strictly, and the ECDSA `s` must be in the lower half of the group
+order (signing normalizes it; the malleable `n - s` twin is refused).
 
 ## Algorithms
 

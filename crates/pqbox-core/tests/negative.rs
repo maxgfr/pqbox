@@ -323,3 +323,50 @@ fn degenerate_classical_sign_keys() {
         );
     }
 }
+
+/// Replaces the ECDSA `s` of a raw `pqbox-max`/`pqbox-paranoid` signature with `n - s`.
+fn flip_ecdsa_s(raw: &[u8]) -> Vec<u8> {
+    use p384::elliptic_curve::PrimeField;
+    let off = raw.len() - 96;
+    let e = p384::ecdsa::Signature::from_slice(&raw[off..]).unwrap();
+    let (r, s) = e.split_scalars();
+    let twin = p384::ecdsa::Signature::from_scalars(r.to_repr(), (-*s).to_repr()).unwrap();
+    let mut out = raw.to_vec();
+    out[off..].copy_from_slice(&twin.to_bytes());
+    out
+}
+
+/// Regression: the high-`s` twin `(r, n - s)` of the ECDSA component verified, so anyone could
+/// turn a valid composite signature into a second, different valid signature of the same message.
+#[test]
+fn ecdsa_high_s_twin_is_rejected() {
+    for suite in Suite::ALL.into_iter().filter(|s| *s != Suite::XWing) {
+        let sk = sign_key(suite);
+        let rounds = if suite == Suite::Max { 16u8 } else { 2 };
+        for i in 0..rounds {
+            let msg = [b'm', i];
+            let sig = sk.sign(&msg, &mut rng()).unwrap();
+            let raw = sig.as_raw();
+            let ec = &raw[raw.len() - 96..];
+            // Signing always produces the low-s form.
+            let parsed = p384::ecdsa::Signature::from_slice(ec).unwrap();
+            assert_eq!(parsed.normalize_s(), parsed, "{suite}: high s produced");
+            let twin = sign::Signature::from_raw(suite, &flip_ecdsa_s(raw)).unwrap();
+            assert_ne!(twin, sig);
+            assert_eq!(
+                sk.public_key().verify(&msg, &twin),
+                Err(Error::BadSignature),
+                "{suite}: high-s twin accepted"
+            );
+            sk.public_key().verify(&msg, &sig).unwrap();
+            // The same rule through the hazmat entry point.
+            let pk = sk.public_key().as_raw();
+            let ec_pk = &pk[pk.len() - 97..];
+            assert!(!pqbox::hazmat::ecdsa_p384_verify(
+                ec_pk,
+                b"x",
+                &flip_ecdsa_s(raw)[raw.len() - 96..]
+            ));
+        }
+    }
+}

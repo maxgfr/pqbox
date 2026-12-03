@@ -215,17 +215,27 @@ fn ecdh_p384_rejects_invalid_points() {
 #[test]
 fn ecdsa_p384_sha384_p1363() {
     let file = load("ecdsa_secp384r1_sha384_p1363_test.json");
+    let mut high_s_rejected = 0;
     let n = each(&file, |g, t, result| {
         let id = &t["tcId"];
         let pk = hex(s(&g["publicKey"], "uncompressed"));
-        let ok = hazmat::ecdsa_p384_verify(&pk, &hex(s(t, "msg")), &hex(s(t, "sig")));
+        let sig = hex(s(t, "sig"));
+        let ok = hazmat::ecdsa_p384_verify(&pk, &hex(s(t, "msg")), &sig);
+        // pqbox policy: only low-s signatures verify (non-malleability), even when Wycheproof
+        // calls a high-s signature valid.
+        let low_s = p384::ecdsa::Signature::from_slice(&sig).is_ok_and(|e| e.normalize_s() == e);
         match result {
-            "valid" => assert!(ok, "tcId {id}"),
+            "valid" if low_s => assert!(ok, "tcId {id}"),
+            "valid" => {
+                assert!(!ok, "tcId {id}: high-s accepted");
+                high_s_rejected += 1;
+            }
             "invalid" => assert!(!ok, "tcId {id}"),
-            _ => {}
+            _ => assert!(!ok || low_s, "tcId {id}"),
         }
     });
     assert!(n > 100);
+    assert!(high_s_rejected > 0, "the file contains valid high-s signatures");
 }
 
 macro_rules! mlkem_test {

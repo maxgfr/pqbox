@@ -66,14 +66,11 @@ pub fn ecdh_p384(secret: &[u8; 48], public: &[u8]) -> Result<[u8; 48]> {
 }
 
 /// ECDSA P-384 with SHA-384 verification as the composite signatures run it: uncompressed SEC1
-/// public key, fixed 96-byte `r || s` signature.
+/// public key, fixed 96-byte `r || s` signature, and `s` in the lower half of the group order
+/// (the high-`s` twin of a valid signature is refused).
 #[must_use]
 pub fn ecdsa_p384_verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    use p384::ecdsa::signature::Verifier as _;
-    let Ok(vk) = crate::sign::p384_vk(public) else {
-        return false;
-    };
-    p384::ecdsa::Signature::from_slice(signature).is_ok_and(|s| vk.verify(message, &s).is_ok())
+    crate::sign::p384_vk(public).is_ok_and(|vk| crate::sign::ecdsa_p384_verify(&vk, message, signature))
 }
 
 #[cfg(test)]

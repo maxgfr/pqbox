@@ -21,7 +21,17 @@
 //! - the ECDSA signature is the fixed 96-byte `r || s` (IEEE P1363) form, not DER;
 //! - the application context always binds the signer's public key fingerprint;
 //! - `pqbox-paranoid` has no draft counterpart; it adds SLH-DSA with a pqbox-specific label;
-//! - ML-DSA and SLH-DSA use hedged (randomized) signing; ECDSA uses RFC 6979.
+//! - ML-DSA and SLH-DSA use hedged (randomized) signing; ECDSA uses RFC 6979;
+//! - the ECDSA `s` must be in the lower half of the group order (signing normalizes it, and
+//!   verification refuses the high-`s` twin), and Ed25519 is verified strictly.
+//!
+//! Composite signatures are strongly unforgeable (SUF-CMA): besides being unable to sign a new
+//! message, an attacker cannot turn a valid signature into a second valid signature of the same
+//! message. A composite signature is only as non-malleable as its most malleable component, so
+//! every component is held to a unique valid encoding: ML-DSA (FIPS 204) and SLH-DSA
+//! (FIPS 205) are designed to be strongly unforgeable, Ed25519 is verified with
+//! `verify_strict` (canonical `S`, no small-order points), and ECDSA, which is malleable through
+//! `s -> n - s`, is restricted to low-`s` signatures.
 //!
 //! Wire format (version 1), after the six-byte header:
 //!
@@ -274,7 +284,7 @@ impl PublicKey {
             TradVk::Ed25519(pk) => {
                 <[u8; ED_SIG]>::try_from(trad_sig).is_ok_and(|s| crate::hazmat::ed25519_verify(pk, &m, &s))
             }
-            TradVk::P384(vk) => p384::ecdsa::Signature::from_slice(trad_sig).is_ok_and(|s| vk.verify(&m, &s).is_ok()),
+            TradVk::P384(vk) => ecdsa_p384_verify(vk, &m, trad_sig),
         };
         // Every component is always evaluated: no early exit on the first failure.
         if ml_ok & slh_ok & trad_ok {
@@ -283,6 +293,14 @@ impl PublicKey {
             Err(Error::BadSignature)
         }
     }
+}
+
+/// ECDSA P-384 (SHA-384) verification as the composite signatures run it: a fixed 96-byte
+/// `r || s` signature whose `s` is in the lower half of the group order. ECDSA itself accepts
+/// both `(r, s)` and `(r, n - s)`; refusing the high-`s` twin makes the signature non-malleable,
+/// which the composite needs to be strongly unforgeable.
+pub(crate) fn ecdsa_p384_verify(vk: &p384::ecdsa::VerifyingKey, message: &[u8], signature: &[u8]) -> bool {
+    p384::ecdsa::Signature::from_slice(signature).is_ok_and(|s| s.normalize_s() == s && vk.verify(message, &s).is_ok())
 }
 
 /// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` with `ctx = CONTEXT || fingerprint`.
@@ -534,8 +552,9 @@ impl SecretKey {
         match &self.trad {
             TradSk::Ed25519(sk) => raw.extend_from_slice(&ed25519_dalek::Signer::sign(&**sk, &m).to_bytes()),
             TradSk::P384(sk) => {
+                // Low-`s` form: the only form verification accepts.
                 let sig: p384::ecdsa::Signature = sk.sign(&m);
-                raw.extend_from_slice(&sig.to_bytes());
+                raw.extend_from_slice(&sig.normalize_s().to_bytes());
             }
         }
         Signature::from_raw(suite, &raw)
