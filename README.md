@@ -134,6 +134,10 @@ pip install pqbox               # Python ≥ 3.10
 npm install pqbox               # Node ≥ 20, browsers
 ```
 
+Each GitHub release also carries prebuilt `pqbox` binaries, `pqbox-<target>` for macOS (arm64,
+x86_64) and Linux (arm64, x86_64), with a `SHA256SUMS` file. `pqbox --version` reports the release,
+and `pqbox selftest` checks the installed binary offline.
+
 ## Examples
 
 ### Rust
@@ -236,7 +240,15 @@ pqbox seal --allow-suite xwing --to legacy.pub -i secret.txt -o secret.box
 
 pqbox hash --alg blake3 -i dist.tar
 pqbox info alice.pub
+
+pqbox selftest            # offline, well under a second; exit 0 if every check passes
+pqbox selftest --json
 ```
+
+`selftest` runs a seal/open and a sign/verify round trip for `pqbox-max` and `xwing`, checks that
+a tampered box and a tampered signature are refused, and replays the frozen known answers built
+into the binary (the `xwing` and `pqbox-max` entries of
+[`tests/vectors/pqbox/kat.json`](crates/pqbox-core/tests/vectors/pqbox/kat.json)).
 
 Keys, boxes and signatures are base64 text by default, or raw bytes with `--raw`. Both forms are
 accepted as input.

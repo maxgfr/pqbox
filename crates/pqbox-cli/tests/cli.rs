@@ -422,3 +422,35 @@ fn paranoid_needs_the_build_feature() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("not enabled in this build"));
     assert_eq!(entries(&dir), Vec::<String>::new());
 }
+
+#[test]
+fn version_is_the_workspace_version() {
+    let out = ok(&["--version"], b"");
+    assert_eq!(
+        String::from_utf8(out).unwrap().trim(),
+        format!("pqbox {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn selftest_passes() {
+    let text = String::from_utf8(ok(&["selftest"], b"")).unwrap();
+    assert!(text.contains("all 6 checks passed"), "{text}");
+    for suite in ["pqbox-max", "xwing"] {
+        assert_eq!(
+            text.lines()
+                .filter(|l| l.starts_with("ok") && l.contains(suite))
+                .count(),
+            3,
+            "{text}"
+        );
+    }
+
+    let json = String::from_utf8(ok(&["selftest", "--json"], b"")).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
+    let checks = report["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 6);
+    assert!(checks.iter().all(|c| c["ok"] == true && c["error"].is_null()));
+}

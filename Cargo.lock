@@ -1132,6 +1132,7 @@ dependencies = [
  "getrandom",
  "pqbox",
  "rand_core 0.10.1",
+ "serde_json",
  "zeroize",
 ]
 

@@ -13,6 +13,8 @@ use pqbox::{Suite, SuitePolicy, hash, kem, sign};
 use rand_core::UnwrapErr;
 use zeroize::Zeroizing;
 
+mod selftest;
+
 /// Post-quantum sealed boxes, hybrid signatures and hashing.
 #[derive(Parser)]
 #[command(name = "pqbox", version, about)]
@@ -141,6 +143,14 @@ enum Command {
         /// Object file ("-" for stdin).
         #[arg(default_value = "-")]
         file: String,
+    },
+    /// Check this build offline in about a second: seal/open and sign/verify round trips and
+    /// tamper detection for pqbox-max and xwing, plus the frozen known answers built into the
+    /// binary. Exit 0 if every check passes, 1 if not.
+    Selftest {
+        /// Print the report as one JSON object.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -459,6 +469,16 @@ fn run(cli: Cli) -> Res<()> {
             println!("version: {}", h.version);
             println!("size:    {} bytes ({} body)", data.len(), body.len());
             Ok(())
+        }
+        Command::Selftest { json } => {
+            if selftest::run(json) {
+                Ok(())
+            } else {
+                Err(Failure {
+                    code: 1,
+                    message: "selftest FAILED".into(),
+                })
+            }
         }
     }
 }

@@ -14,9 +14,9 @@
     [
       "@semantic-release/github",
       {
-        "assets": [{ "path": "wheels/*" }, { "path": "pqbox-*.tgz", "label": "npm package" }, "SHA256SUMS"],
+        "assets": [{ "path": "bin/pqbox-*" }, { "path": "wheels/*" }, { "path": "pqbox-*.tgz", "label": "npm package" }, "SHA256SUMS"],
         "releaseNameTemplate": "pqbox <%= nextRelease.version %>",
-        "releaseBodyTemplate": "<%= nextRelease.notes %>\n\nPublished as `pqbox` on crates.io (with the `pqbox-cli` binary crate), PyPI and npm, all at version <%= nextRelease.version %>. Check any attached file against SHA256SUMS.",
+        "releaseBodyTemplate": "<%= nextRelease.notes %>\n\nPublished as `pqbox` on crates.io (with the `pqbox-cli` binary crate), PyPI and npm, all at version <%= nextRelease.version %>. The `pqbox-<target>` files are the CLI for macOS (arm64, x86_64) and Linux (arm64, x86_64, glibc 2.35+); run `pqbox selftest` after installing. Check any attached file against SHA256SUMS.",
         "successComment": false,
         "failComment": false,
         "releasedLabels": false

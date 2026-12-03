@@ -5,15 +5,21 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
 `perf` or breaking change produces a new version, which is:
 
 1. set in every manifest by `scripts/set-version.sh`;
-2. used to build the wheels, the sdist and the npm package;
+2. used to build the wheels, the sdist, the npm package and the `pqbox` CLI binaries
+   (`pqbox-<target>` for `aarch64-apple-darwin`, `x86_64-apple-darwin`,
+   `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`, each checked to print
+   `pqbox <version>` and to pass `pqbox selftest`);
 3. committed to `main` by `scripts/release-commit.sh` (signed by GitHub), tagged `v<version>`,
-   and published as a GitHub release with the artifacts and `SHA256SUMS`;
+   and published as a GitHub release with the artifacts and `SHA256SUMS` (one line per asset, by
+   file name: what a Homebrew formula downloads and checks);
 4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm.
 
 No registry token is stored in the repository. Each registry trusts this workflow through
 **trusted publishing**: the publish job presents its GitHub OIDC identity (repository, workflow
 file and environment) and receives a short-lived token. Each publish job runs in a **protected
-environment** (`crates-io`, `pypi`, `npm`), so a publish needs that environment's approval.
+environment** (`crates-io`, `pypi`, `npm`), so a publish needs that environment's approval. The
+GitHub release and its binaries do not wait for those approvals: only the three publish jobs run
+in an environment.
 
 The semantic-release toolchain is pinned in [`scripts/release/package.json`](scripts/release/package.json)
 and its lockfile, and installed with `npm ci --ignore-scripts`. To update it, change the versions
@@ -94,3 +100,4 @@ reads them any more.
 
 **Actions → Release → Run workflow** on `main` runs the same pipeline (it still needs commits
 that call for a release, and the environment approvals).
+
