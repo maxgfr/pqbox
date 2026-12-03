@@ -99,8 +99,7 @@
         against a quantum computer.</li>
       <li>If elliptic-curve cryptography were broken outright, <code>pqbox-max</code> would still
         rest on ML-KEM-1024 and ML-DSA-87; if lattices were broken, it would fall back to P-384
-        only. <code>pqbox-paranoid</code> adds code-based and hash-based components for that
-        case.</li>
+        only.</li>
     </ul>
   </div>
 </section>
@@ -126,10 +125,10 @@
           </tr>
           <tr>
             <td><code>0x03</code></td>
-            <th scope="row"><code>pqbox-paranoid</code> (opt-in, experimental)</th>
+            <th scope="row"><code>pqbox-paranoid</code> (opt-in, experimental, not recommended for new keys)</th>
             <td>ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384</td>
             <td>ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384</td>
-            <td>Archives and signatures meant to last decades, where a 1.3 MB public key and a 34 KB signature are acceptable</td>
+            <td>Not for new keys: reading objects made with it. Its Classic McEliece component is discouraged for new developments (see below)</td>
           </tr>
           <tr>
             <td><code>0x01</code></td>
@@ -148,7 +147,23 @@
         (<code>SuitePolicy</code> in Rust, <code>allow_suites</code> in Python,
         <code>allowSuites</code> in JavaScript, <code>--allow-suite</code> in the CLI), so an
         attacker cannot steer a caller onto a suite it did not choose.</li>
-      <li><strong><code>pqbox-paranoid</code> is experimental</strong>: its SLH-DSA half comes from
+      <li><strong><code>pqbox-paranoid</code> is not recommended for new keys.</strong> It was
+        meant to survive a break of lattice cryptography through Classic McEliece (code-based) and
+        SLH-DSA (hash-based). In 2026, new cryptanalysis of Classic McEliece appeared: a
+        quasipolynomial distinguisher with heuristic key recovery
+        (<a href="https://eprint.iacr.org/2026/1630">ePrint 2026/1630</a>), and an improved
+        heuristic key recovery estimated at 2<sup>117</sup> to 2<sup>128</sup> bit operations under
+        the full-memory cost metric, which its author calls not close to practical
+        (<a href="https://eprint.iacr.org/2026/1984">ePrint 2026/1984</a>). The BSI now advises
+        that Classic McEliece should no longer be used for new developments, while noting that
+        no practical attack on its recommended parameters is known
+        (<a href="https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html">Notes
+        on recent developments concerning Classic McEliece</a>, 1 October 2026). The
+        <code>pqbox-paranoid</code> KEM is a hybrid, so it still holds as long as ML-KEM-1024 or
+        P-384 holds, but it can no longer be counted on to survive a lattice break. A replacement
+        (HQC or FrodoKEM, which needs a new suite id) is pending; until then, use
+        <code>pqbox-max</code>.</li>
+      <li><strong><code>pqbox-paranoid</code> is also experimental</strong>: its SLH-DSA half comes from
         <code>slh-dsa</code> 0.2.0-rc.5, a release candidate. The Rust crates build it only with the
         <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
       <li><strong>Combiners.</strong> The <code>pqbox-max</code> and <code>pqbox-paranoid</code> KEM

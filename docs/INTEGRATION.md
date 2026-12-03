@@ -159,6 +159,15 @@ Rules:
 - **Never pass `allow_suites` / `allowSuites` / a wider `SuitePolicy`.** The default accepts only
   `pqbox-max`, so nobody can push the app onto a weaker suite by handing it an `xwing` key. Using
   `pqbox-paranoid` or `xwing` is a documented exception, not a setting.
+  `pqbox-paranoid` is **not recommended for new keys**: its Classic McEliece component is
+  discouraged for new developments by the
+  [BSI](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html)
+  (1 October 2026) after the 2026 cryptanalysis
+  ([ePrint 2026/1630](https://eprint.iacr.org/2026/1630),
+  [ePrint 2026/1984](https://eprint.iacr.org/2026/1984); neither is a practical attack), so
+  the suite no longer adds a dependable defense against a lattice break. As a hybrid it still
+  holds as long as ML-KEM-1024 or P-384 holds. Use `pqbox-max` until a replacement suite (HQC
+  or FrodoKEM, under a new suite id) exists.
 - **Sealed boxes do not say who sent them.** When the recipient must know the sender, the sender
   also signs: it signs `ctx("<app>/v<N>/<purpose>-sig", sha256(recipient_public_key), body)` with
   its [signing key](#signatures) and puts `body` and the signature inside the sealed plaintext.
