@@ -66,7 +66,17 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 candidate. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
 Python wheels and the npm package include it.
 
-**When to use `pqbox-paranoid`:**
+`pqbox-paranoid` is also **not recommended for new keys**. BSI's
+[Notes on recent developments concerning Classic McEliece](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html)
+(1 October 2026) say Classic McEliece should no longer be used in new developments, after
+structural attacks such as the heuristic key recoveries of
+[ePrint 2026/1630](https://eprint.iacr.org/2026/1630) and [2026/1984](https://eprint.iacr.org/2026/1984).
+None is practical, but the "lattices" rows of the table above assume Classic McEliece holds, which
+is no longer a safe assumption for keys made today. Existing paranoid objects stay readable and
+usable (the format does not change), and the paranoid KEM still holds as long as ML-KEM-1024 or
+P-384 holds. A replacement (HQC or FrodoKEM) would need a new suite id.
+
+**What `pqbox-paranoid` was meant for** (prefer `pqbox-max` for new keys):
 
 - long-term archives, backups and secrets that must stay confidential for decades;
 - signatures on artifacts that must stay unforgeable for decades;

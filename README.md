@@ -26,7 +26,7 @@ different suites can never be mixed.
 | Id | Name | KEM | Signature | Use it for |
 |---|---|---|---|---|
 | `0x02` | **`pqbox-max`** (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 (SHA-384) | Everything, unless you have a reason below |
-| `0x03` | `pqbox-paranoid` (experimental) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 | Long-term archives and secrets meant to last decades, where size and speed do not matter |
+| `0x03` | `pqbox-paranoid` (experimental, not recommended for new keys) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 | Reading and using existing paranoid keys and archives. Not for new keys: see [Classic McEliece](#classic-mceliece-not-recommended-for-new-keys) |
 | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519) | ML-DSA-65 + Ed25519 | Interop with X-Wing tooling such as hush. Never the default |
 
 **Suite policy.** The functions that read keys, ciphertexts, signatures and sealed boxes accept
@@ -45,10 +45,27 @@ Key generation takes the suite by name and needs no policy.
 **The `paranoid` feature.** `pqbox-paranoid` is **experimental**: its SLH-DSA half comes from
 `slh-dsa` 0.2.0-rc.5, a release candidate. The Rust crates compile it only with the `paranoid`
 cargo feature, off by default (`cargo add pqbox --features paranoid`,
-`cargo install pqbox-cli --features paranoid`); without it, paranoid objects are refused with
+`cargo install --locked pqbox-cli --features paranoid`); without it, paranoid objects are refused with
 `SuiteNotEnabled`. The Python wheels and the npm package include it: it adds about 66 KB to a
 wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the WebAssembly module (801 KB to 868 KB
 before wasm-bindgen).
+
+#### Classic McEliece: not recommended for new keys
+
+BSI's [Notes on recent developments concerning Classic McEliece](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html)
+(1 October 2026) say Classic McEliece should no longer be used in new developments. Structural
+attacks have improved fast in 2026, among them a quasipolynomial distinguisher with a heuristic key
+recovery ([ePrint 2026/1630](https://eprint.iacr.org/2026/1630)) and an improved heuristic key
+recovery ([ePrint 2026/1984](https://eprint.iacr.org/2026/1984)). None is practical against the
+recommended parameter sets, and BSI expects further progress. For pqbox:
+
+- `pqbox-paranoid` objects stay readable and usable, and the format does not change.
+- Do not create new `pqbox-paranoid` KEM keys: use `pqbox-max`.
+- The paranoid KEM is still a hybrid: its shared secret holds as long as ML-KEM-1024 or P-384
+  holds. What Classic McEliece no longer reliably adds is protection against a break of lattices.
+  The paranoid signatures (SLH-DSA) are not affected.
+- Replacing Classic McEliece with HQC or FrodoKEM, which BSI recommends instead, would change the
+  bytes, so it would need a new suite id. The `0x03` suite stays as it is.
 
 **Hybrid rationale.** A hybrid stays secure as long as one of its components holds. KEM shared
 secrets go through a combiner, so recovering the session key means breaking every component.
@@ -61,8 +78,10 @@ A composite signature verifies only if every component signature verifies.
   keeps as an interim choice. That advisory lists elliptic curves other than P-384/P-521, and
   EdDSA, among the algorithms to inventory and replace. Some cryptographers read it as a sign that
   256-bit curves may be weaker than believed. The advisory itself does not say they are broken.
-- `pqbox-paranoid` also survives a break of lattice cryptography. Classic McEliece (code-based) and
-  SLH-DSA (hash-based) do not rely on lattices.
+- `pqbox-paranoid` was meant to also survive a break of lattice cryptography: Classic McEliece
+  (code-based) and SLH-DSA (hash-based) do not rely on lattices. Recent attacks on Classic McEliece
+  weaken that for its KEM (see [above](#classic-mceliece-not-recommended-for-new-keys)); its
+  signatures are not affected.
 - `xwing` exists only for compatibility. Its classical half is a 256-bit curve, so treat its
   security as resting entirely on ML-KEM-768 and ML-DSA-65.
 
@@ -134,10 +153,10 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 ## Install
 
 ```sh
-cargo add pqbox                 # Rust library (add `--features paranoid` for pqbox-paranoid)
-cargo install pqbox-cli         # `pqbox` command (same feature)
-pip install pqbox               # Python ≥ 3.10
-npm install pqbox               # Node ≥ 20, browsers
+cargo add pqbox                   # Rust library (add `--features paranoid` for pqbox-paranoid)
+cargo install --locked pqbox-cli  # `pqbox` command (same feature)
+pip install pqbox                 # Python ≥ 3.10
+npm install pqbox                 # Node ≥ 20, browsers
 ```
 
 Each GitHub release also carries prebuilt `pqbox` binaries, `pqbox-<target>` for macOS (arm64,

@@ -5,7 +5,7 @@
 //! |---|---|---|---|
 //! | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519, IETF draft) | ML-DSA-65 + Ed25519 |
 //! | `0x02` | `pqbox-max` (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
-//! | `0x03` | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
+//! | `0x03` | `pqbox-paranoid` (not recommended for new keys) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
 //!
 //! A hybrid stays secure as long as one of its components holds: KEM shared secrets are combined
 //! so that breaking one component is not enough, and every signature in a suite must verify.
@@ -15,6 +15,14 @@
 //! `pqbox-paranoid` is compiled only with the `paranoid` cargo feature (off by default). Its
 //! SLH-DSA implementation (`slh-dsa` 0.2.0-rc.5) is a release candidate: treat the suite as
 //! experimental.
+//!
+//! `pqbox-paranoid` is also **not recommended for new keys**. BSI's "Notes on recent developments
+//! concerning Classic McEliece" (1 October 2026) say Classic McEliece should no longer be used in
+//! new developments, after structural attacks such as the heuristic key recoveries of
+//! ePrint 2026/1630 and 2026/1984 (not practical against the recommended parameters). Existing
+//! paranoid objects stay readable and usable, with an unchanged format, and the paranoid KEM still
+//! holds as long as ML-KEM-1024 or P-384 holds. Replacing Classic McEliece (with HQC or FrodoKEM)
+//! would change the bytes, so it would need a new suite id.
 //!
 //! # Suite policy
 //!
@@ -44,9 +52,13 @@ pub enum Suite {
     #[default]
     Max = 0x02,
     /// `0x03`: adds Classic McEliece 8192128 to the KEM and SLH-DSA-SHAKE-256s to the signatures,
-    /// so security survives a break of lattice cryptography as well as of elliptic curves.
-    /// Keys and signatures are large (a 1.3 MB public key, 34 KB signatures). Requires the
-    /// `paranoid` cargo feature; experimental while `slh-dsa` is a release candidate.
+    /// so that security was meant to survive a break of lattice cryptography as well as of
+    /// elliptic curves. Keys and signatures are large (a 1.3 MB public key, 34 KB signatures).
+    /// Requires the `paranoid` cargo feature; experimental while `slh-dsa` is a release candidate.
+    ///
+    /// Not recommended for new keys: BSI advises against Classic McEliece for new developments
+    /// (1 October 2026). Existing objects stay readable and usable, and the KEM still holds while
+    /// ML-KEM-1024 or P-384 holds (see the `suite` module documentation).
     #[cfg(feature = "paranoid")]
     Paranoid = 0x03,
 }
