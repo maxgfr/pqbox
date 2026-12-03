@@ -18,19 +18,19 @@ path = "src/lib.rs"
 
 [dependencies]
 x-wing = { version = "=0.1.1", features = ["zeroize"] }
-ml-kem = { version = "=0.3.3", default-features = false, features = ["zeroize"] }
-ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["alloc", "aes", "zeroize"] }
 hkdf = "=0.13.0"
 hmac = "=0.13.0"
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 sha3 = { version = "=0.12.0", default-features = false }
 blake3 = { version = "=1.8.9", default-features = false }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize", "password-hash"] }
 subtle = { version = "=2.6.1", default-features = false }
-zeroize = { version = "=1.9.1", features = ["derive"] }
+zeroize = { version = "=1.9.2", features = ["derive"] }
 rand_core = "=0.10.1"
 thiserror = "2.0.21"
 slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }

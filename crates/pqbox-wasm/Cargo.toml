@@ -17,7 +17,7 @@ wasm-bindgen = "=0.2.128"
 js-sys = "0.3"
 getrandom = { version = "=0.4.3", features = ["sys_rng", "wasm_js"] }
 rand_core = "=0.10.1"
-zeroize = "=1.9.1"
+zeroize = "=1.9.2"
 
 [features]
 # The pqbox-paranoid suite (Classic McEliece + SLH-DSA); off by default in pqbox-core.

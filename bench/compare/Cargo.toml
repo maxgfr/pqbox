@@ -11,8 +11,8 @@ publish = false
 
 [dependencies]
 # The RustCrypto crates at pqbox's exact versions.
-ml-kem = { version = "=0.3.3", default-features = false, features = ["zeroize"] }
-ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
