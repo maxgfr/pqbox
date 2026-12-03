@@ -478,7 +478,9 @@ pqbox selftest                                   <span class="c"># offline; exit
       <li><strong>Update cooldown.</strong> Dependabot proposes a new version only three days
         after it is published (security updates excepted), so a compromised release has time to
         be noticed and yanked.</li>
-      <li><strong>Watch.</strong> <code>cargo-deny</code> and <code>cargo-audit</code> run in CI,
+      <li><strong>Watch.</strong> <code>cargo-deny</code> and <code>cargo-audit</code> run in CI
+        (<code>cargo-deny</code> also bans C crypto libraries such as OpenSSL and AWS-LC, and
+        allows build scripts only in a reviewed list of crates),
         and a daily upstream watch reports advisories and new releases of the pinned
         crates.</li>
     </ul>

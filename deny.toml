@@ -47,6 +47,60 @@ confidence-threshold = 0.9
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+# pqbox is pure Rust (plus the Python and WebAssembly glue): no C crypto library may come in
+# through a dependency. aws-lc-sys is only in bench/compare, which is excluded above.
+deny = [
+    { crate = "openssl-sys", reason = "no C crypto library in pqbox" },
+    { crate = "aws-lc-sys", reason = "no C crypto library in pqbox; only bench/compare uses it" },
+]
+
+# Build scripts run arbitrary code on the build machine, so only these crates may have one: every
+# crate of the checked graph (the targets above, bench/compare left out) that had a build script
+# when this list was written. A new dependency with a build script, or an update that adds one,
+# fails `cargo deny check bans` until it is reviewed and added here.
+[bans.build]
+allow-build-scripts = [
+    # Rust crypto dependencies (cfgs only: backend, word size, SIMD)
+    "blake3",
+    "classic-mceliece-rust",
+    "constant_time_eq",
+    "curve25519-dalek",
+    "libcrux-intrinsics",
+    "libcrux-ml-kem",
+    "libcrux-sha3",
+    # Platform, randomness and general-purpose crates
+    "generic-array",
+    "getrandom",
+    "libc",
+    "nix",
+    "num-traits",
+    "rustix",
+    "rustversion",
+    "serde",
+    "serde_core",
+    "serde_json",
+    "thiserror",
+    "winapi",
+    "zerocopy",
+    "zmij",
+    # Procedural macros
+    "proc-macro2",
+    "quote",
+    # Python bindings (pqbox-py)
+    "pyo3",
+    "pyo3-ffi",
+    "pyo3-macros-backend",
+    "target-lexicon",
+    # WebAssembly bindings (pqbox-wasm)
+    "wasm-bindgen",
+    "wasm-bindgen-shared",
+    # Benchmarks and tests (dev-dependencies, never shipped)
+    "alloca",
+    "bincode-next",
+    "gungraun",
+    "gungraun-common",
+    "gungraun-macros",
+]
 
 [sources]
 unknown-registry = "deny"
