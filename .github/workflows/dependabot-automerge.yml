@@ -70,7 +70,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN || github.token }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR"
+        run: |
+          # Without a required check on main, gh would merge at once instead of waiting for CI.
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
+            --jq '[.[] | select(.type == "required_status_checks")] | length')
+          if [ "$required" -eq 0 ]; then
+            echo "::error::main requires no status check, so auto-merge would not wait for CI; not merging"
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PR"
       - name: Flag for review
         if: steps.decide.outputs.decision == 'review'
         env:
