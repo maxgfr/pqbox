@@ -544,7 +544,8 @@ impl SecretKey {
     /// Generates a fresh key of `suite`.
     ///
     /// `pqbox-paranoid` key generation runs Classic McEliece key generation, which takes
-    /// hundreds of milliseconds and allocates a 1.3 MB public key.
+    /// hundreds of milliseconds, allocates a 1.3 MB public key and needs a few MiB of stack (more
+    /// than the 2 MiB of a default spawned thread in some builds).
     ///
     /// # Errors
     /// Never in practice; kept fallible so that every suite shares one signature.

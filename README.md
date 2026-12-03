@@ -266,8 +266,9 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
   - X-Wing draft vectors;
   - IETF LAMPS ML-KEM/ML-DSA examples;
   - NIST ACVP SLH-DSA-SHAKE-256s;
-  - Wycheproof for XChaCha20-Poly1305, AES-GCM, HKDF, HMAC, Ed25519, X25519, ECDH and ECDSA P-384, ML-KEM and ML-DSA;
+  - Wycheproof for XChaCha20-Poly1305, AES-GCM, HKDF, HMAC, Ed25519, X25519, ECDH and ECDSA P-384, ML-KEM (key generation, decapsulation, and encapsulation through pqbox's own key parser) and ML-DSA (verification and signing);
   - the RFC vectors.
+- Frozen pqbox known answers for the combiners, sealed boxes and composite signatures of every suite, generated once and checked in Rust, Python and JavaScript.
 - Negative tests for every suite: truncation, extension, bit flips in every field, wrong version, suite or type bytes, degenerate X25519 and P-384 keys, and each signature component failing on its own.
 - Property tests (proptest), cargo-fuzz targets for every parser plus round trips, and criterion benches.
 - A cross-language interop matrix ([`scripts/interop.sh`](scripts/interop.sh)): keys from Rust, Python and JavaScript seal and sign for each other, in every suite.

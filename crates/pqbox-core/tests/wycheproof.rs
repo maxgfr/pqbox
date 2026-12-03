@@ -1,13 +1,39 @@
 //! Wycheproof vectors (C2SP/wycheproof, `testvectors_v1`), run through pqbox's own code paths
-//! where pqbox exposes them, and through the pinned crates otherwise (ML-KEM, ML-DSA).
+//! where pqbox exposes them (its public key parsers and KEM encapsulation for the ML-KEM encaps
+//! vectors, `hazmat` for ML-DSA, ECDSA, ECDH, X25519 and Ed25519), and through the pinned crates
+//! otherwise (ML-KEM key generation and decapsulation).
 //!
 //! Result handling: `valid` must pass, `invalid` must fail, `acceptable` may go either way unless
 //! the test documents a stricter pqbox policy (for example, rejecting non-contributory X25519
 //! results or compressed P-384 points).
 
+use std::convert::Infallible;
+
 use pqbox::aead::{self, Algorithm};
-use pqbox::{hazmat, kdf};
+use pqbox::{Suite, hazmat, kdf, kem};
+use rand_core::{TryCryptoRng, TryRng, utils};
 use serde_json::Value;
+use sha3::{Digest, Sha3_256};
+
+/// Replays fixed bytes as randomness.
+struct FixedRng(Vec<u8>);
+
+impl TryRng for FixedRng {
+    type Error = Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        utils::next_word_via_fill(self)
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        utils::next_word_via_fill(self)
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
+        assert!(self.0.len() >= dest.len(), "test vector randomness exhausted");
+        dest.copy_from_slice(&self.0[..dest.len()]);
+        self.0.drain(..dest.len());
+        Ok(())
+    }
+}
+impl TryCryptoRng for FixedRng {}
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len())
@@ -270,17 +296,17 @@ macro_rules! mlkem_test {
 mlkem_test!(mlkem_768, ml_kem::MlKem768, "mlkem_768_test.json");
 mlkem_test!(mlkem_1024, ml_kem::MlKem1024, "mlkem_1024_test.json");
 
-fn mldsa<P: ml_dsa::MlDsaParams>(name: &str) {
+/// `(public key, message, context, signature) -> valid`.
+type MlDsaVerify = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
+
+/// ML-DSA verification through `hazmat`, the function the composite signatures call.
+fn mldsa(name: &str, verify: MlDsaVerify) {
     let file = load(name);
     let n = each(&file, |g, t, result| {
         let id = &t["tcId"];
         let pk = hex(s(g, "publicKey"));
         let ctx = t["ctx"].as_str().map(hex).unwrap_or_default();
-        let ok = ml_dsa::EncodedVerifyingKey::<P>::try_from(&pk[..]).is_ok_and(|enc| {
-            let vk = ml_dsa::VerifyingKey::<P>::decode(&enc);
-            ml_dsa::Signature::<P>::try_from(&hex(s(t, "sig"))[..])
-                .is_ok_and(|sig| vk.verify_with_context(&hex(s(t, "msg")), &ctx, &sig))
-        });
+        let ok = verify(&pk, &hex(s(t, "msg")), &ctx, &hex(s(t, "sig")));
         match result {
             "valid" => assert!(ok, "tcId {id}"),
             "invalid" => assert!(!ok, "tcId {id}"),
@@ -292,10 +318,158 @@ fn mldsa<P: ml_dsa::MlDsaParams>(name: &str) {
 
 #[test]
 fn mldsa_65_verify() {
-    mldsa::<ml_dsa::MlDsa65>("mldsa_65_verify_test.json");
+    mldsa("mldsa_65_verify_test.json", hazmat::mldsa65_verify);
 }
 
 #[test]
 fn mldsa_87_verify() {
-    mldsa::<ml_dsa::MlDsa87>("mldsa_87_verify_test.json");
+    mldsa("mldsa_87_verify_test.json", hazmat::mldsa87_verify);
+}
+
+type MlDsaSign = fn(&[u8; 32], &[u8], &[u8], &mut FixedRng) -> pqbox::Result<Vec<u8>>;
+
+/// ML-DSA signing known answers (Wycheproof `mldsa_*_sign_seed`): key generation from the seed,
+/// then signing through `hazmat`, the function the composite signatures call, with the
+/// deterministic `rnd` (all zeros) or the vector's `rnd` for hedged vectors. `Internal` vectors
+/// (a precomputed mu, no message) have no counterpart in pqbox and are skipped.
+fn mldsa_sign_seed(name: &str, public_key: fn(&[u8; 32]) -> Vec<u8>, sign: MlDsaSign, verify: MlDsaVerify) {
+    let file = load(name);
+    let (mut signed, mut skipped) = (0, 0);
+    each(&file, |g, t, result| {
+        let id = &t["tcId"];
+        let flags = flags(t);
+        if flags.iter().any(|f| f == "Internal") {
+            skipped += 1;
+            return;
+        }
+        let Ok(seed) = <[u8; 32]>::try_from(&hex(s(g, "privateSeed"))[..]) else {
+            assert_eq!(result, "invalid", "tcId {id}: a seed of the wrong length");
+            return;
+        };
+        let msg = hex(s(t, "msg"));
+        let ctx = t["ctx"].as_str().map(hex).unwrap_or_default();
+        let rnd = t["rnd"].as_str().map_or_else(|| vec![0u8; 32], hex);
+        let sig = sign(&seed, &msg, &ctx, &mut FixedRng(rnd));
+        match result {
+            "valid" => {
+                let pk = hex(s(g, "publicKey"));
+                assert_eq!(public_key(&seed), pk, "tcId {id}");
+                let sig = sig.unwrap_or_else(|e| panic!("tcId {id}: {e}"));
+                assert_eq!(sig, hex(s(t, "sig")), "tcId {id}");
+                assert!(verify(&pk, &msg, &ctx, &sig), "tcId {id}");
+                signed += 1;
+            }
+            "invalid" => assert!(sig.is_err(), "tcId {id}"),
+            _ => {}
+        }
+    });
+    assert!(signed > 50 && skipped > 0, "{name}: {signed} signed, {skipped} skipped");
+}
+
+#[test]
+fn mldsa_65_sign_seed() {
+    mldsa_sign_seed(
+        "mldsa_65_sign_seed_test.json",
+        hazmat::mldsa65_public_key,
+        hazmat::mldsa65_sign,
+        hazmat::mldsa65_verify,
+    );
+}
+
+#[test]
+fn mldsa_87_sign_seed() {
+    mldsa_sign_seed(
+        "mldsa_87_sign_seed_test.json",
+        hazmat::mldsa87_public_key,
+        hazmat::mldsa87_sign,
+        hazmat::mldsa87_verify,
+    );
+}
+
+/// RFC 6979 A.2.6: the P-384 key pair used as the classical half of `pqbox-max` keys.
+const P384_X: &str = "6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5";
+const P384_PUB: &str = concat!(
+    "04",
+    "ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc13",
+    "8015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720",
+);
+/// RFC 7748 section 6.1: Alice's X25519 key pair, the classical half of `xwing` keys.
+const X25519_SK: &str = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+const X25519_PK: &str = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+
+/// Wycheproof ML-KEM encapsulation vectors through pqbox's KEM public key parser and
+/// encapsulation: each `ek` becomes the ML-KEM half of a `pqbox-max` (ML-KEM-1024) or `xwing`
+/// (ML-KEM-768) public key whose classical half is a fixed valid key.
+///
+/// - `invalid` keys (wrong length, or coefficients not reduced mod q: the FIPS 203 modulus
+///   check) must be refused by the parser;
+/// - `valid` keys must parse, and encapsulating with the vector's `m` must give its ML-KEM
+///   ciphertext `c`, and a combined shared secret equal to the suite's combiner applied to its
+///   `K` (the classical share is recomputed from the fixed key's secret half).
+fn mlkem_encaps(name: &str, suite: Suite) {
+    let file = load(name);
+    let xwing = suite == Suite::XWing;
+    // The fixed classical key pair (public half in the key, secret half to recompute the share).
+    let (public_half, secret_half, label): (Vec<u8>, Vec<u8>, &[u8]) = if xwing {
+        (hex(X25519_PK), hex(X25519_SK), br"\.//^\")
+    } else {
+        (hex(P384_PUB), hex(P384_X), kem::LABEL_MAX)
+    };
+    let (mut valid, mut refused) = (0, 0);
+    each(&file, |_, t, result| {
+        let id = &t["tcId"];
+        let ek = hex(s(t, "ek"));
+        let parsed = kem::PublicKey::from_raw(suite, &[&ek[..], &public_half].concat());
+        match result {
+            "valid" => {
+                let pk = parsed.unwrap_or_else(|e| panic!("tcId {id}: {e}"));
+                // ML-KEM's message m, then the classical ephemeral secret.
+                let eph = if xwing {
+                    vec![0x42; 32]
+                } else {
+                    hex(P384_X).iter().map(|b| b ^ 0x01).collect()
+                };
+                let mut rng = FixedRng([hex(s(t, "m")), eph].concat());
+                let (ct, ss) = pk.encapsulate(&mut rng).unwrap();
+                let ct = ct.as_raw();
+                let c = hex(s(t, "c"));
+                assert_eq!(&ct[..c.len()], &c[..], "tcId {id}");
+                let ct_x = &ct[c.len()..];
+                let ss_x = if xwing {
+                    hazmat::x25519(&secret_half[..].try_into().unwrap(), &ct_x.try_into().unwrap())
+                        .unwrap()
+                        .to_vec()
+                } else {
+                    hazmat::ecdh_p384(&secret_half[..].try_into().unwrap(), ct_x)
+                        .unwrap()
+                        .to_vec()
+                };
+                let expected = Sha3_256::new()
+                    .chain_update(hex(s(t, "K")))
+                    .chain_update(&ss_x)
+                    .chain_update(ct_x)
+                    .chain_update(&public_half)
+                    .chain_update(label)
+                    .finalize();
+                assert_eq!(ss.as_bytes()[..], expected[..], "tcId {id}");
+                valid += 1;
+            }
+            "invalid" => {
+                assert!(parsed.is_err(), "tcId {id}: {:?}", flags(t));
+                refused += 1;
+            }
+            _ => {}
+        }
+    });
+    assert!(valid > 100 && refused > 100, "{name}: {valid} valid, {refused} refused");
+}
+
+#[test]
+fn mlkem_768_encaps_through_xwing_keys() {
+    mlkem_encaps("mlkem_768_encaps_test.json", Suite::XWing);
+}
+
+#[test]
+fn mlkem_1024_encaps_through_pqbox_max_keys() {
+    mlkem_encaps("mlkem_1024_encaps_test.json", Suite::Max);
 }

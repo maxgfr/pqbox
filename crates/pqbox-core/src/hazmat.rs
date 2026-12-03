@@ -1,13 +1,14 @@
-//! The classical building blocks the suites use, exposed for known-answer testing.
+//! Building blocks the suites use, exposed for known-answer testing.
 //!
-//! These are thin wrappers over `x25519-dalek`, `ed25519-dalek` and `p384` with the exact checks
-//! the suites apply (the same functions the suites call). They are not meant for building protocols: use [`crate::kem`], [`crate::sign`]
-//! and [`crate::seal`] instead.
+//! These are thin wrappers over `x25519-dalek`, `ed25519-dalek`, `p384` and `ml-dsa` with the
+//! exact checks the suites apply (the same functions the suites call). They are not meant for
+//! building protocols: use [`crate::kem`], [`crate::sign`] and [`crate::seal`] instead.
 
+use ml_dsa::{EncodedVerifyingKey, MlDsa65, MlDsa87, MlDsaParams, SigningKey as MlSigningKey, VerifyingKey};
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-use crate::{Error, Result};
+use crate::{Error, Result, Rng};
 
 /// X25519 (RFC 7748) that rejects non-contributory results: an all-zero shared secret, which a
 /// low-order public key produces, is an error.
@@ -74,6 +75,63 @@ pub fn ecdh_p384(secret: &[u8; 48], public: &[u8]) -> Result<Zeroizing<[u8; 48]>
 #[must_use]
 pub fn ecdsa_p384_verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
     crate::sign::p384_vk(public).is_ok_and(|vk| crate::sign::ecdsa_p384_verify(&vk, message, signature))
+}
+
+fn mldsa_key<P: MlDsaParams>(seed: &[u8; 32]) -> MlSigningKey<P> {
+    let xi = Zeroizing::new(ml_dsa::B32::from(*seed));
+    MlSigningKey::from_seed(&xi)
+}
+
+fn mldsa_verify<P: MlDsaParams>(public: &[u8], message: &[u8], ctx: &[u8], signature: &[u8]) -> bool {
+    EncodedVerifyingKey::<P>::try_from(public)
+        .is_ok_and(|enc| crate::sign::mldsa_verify(&VerifyingKey::<P>::decode(&enc), message, ctx, signature))
+}
+
+/// The ML-DSA-65 public key of the key pair derived from the 32-byte seed `xi` (FIPS 204
+/// ML-DSA.KeyGen_internal), as in the `xwing` suite's signing keys.
+#[must_use]
+pub fn mldsa65_public_key(seed: &[u8; 32]) -> Vec<u8> {
+    crate::sign::mldsa_public_key(&mldsa_key::<MlDsa65>(seed))
+}
+
+/// The ML-DSA-87 public key of the key pair derived from the 32-byte seed `xi`, as in the
+/// `pqbox-max` and `pqbox-paranoid` signing keys.
+#[must_use]
+pub fn mldsa87_public_key(seed: &[u8; 32]) -> Vec<u8> {
+    crate::sign::mldsa_public_key(&mldsa_key::<MlDsa87>(seed))
+}
+
+/// ML-DSA-65 signing (FIPS 204 ML-DSA.Sign, external interface, pure) with the key derived from
+/// `seed`, as the `xwing` composite signatures run it: `rnd` is 32 bytes drawn from `rng`, so an
+/// RNG that yields zeros gives the deterministic variant.
+///
+/// # Errors
+/// [`Error::InvalidParams`] when `ctx` is longer than 255 bytes.
+pub fn mldsa65_sign<R: Rng + ?Sized>(seed: &[u8; 32], message: &[u8], ctx: &[u8], rng: &mut R) -> Result<Vec<u8>> {
+    crate::sign::mldsa_sign(&mldsa_key::<MlDsa65>(seed), message, ctx, rng)
+}
+
+/// ML-DSA-87 signing, as [`mldsa65_sign`], as the `pqbox-max` and `pqbox-paranoid` composite
+/// signatures run it.
+///
+/// # Errors
+/// [`Error::InvalidParams`] when `ctx` is longer than 255 bytes.
+pub fn mldsa87_sign<R: Rng + ?Sized>(seed: &[u8; 32], message: &[u8], ctx: &[u8], rng: &mut R) -> Result<Vec<u8>> {
+    crate::sign::mldsa_sign(&mldsa_key::<MlDsa87>(seed), message, ctx, rng)
+}
+
+/// ML-DSA-65 verification (FIPS 204 ML-DSA.Verify, external interface, pure) of an encoded
+/// signature under an encoded public key, as the `xwing` composite signatures run it.
+#[must_use]
+pub fn mldsa65_verify(public: &[u8], message: &[u8], ctx: &[u8], signature: &[u8]) -> bool {
+    mldsa_verify::<MlDsa65>(public, message, ctx, signature)
+}
+
+/// ML-DSA-87 verification, as [`mldsa65_verify`], as the `pqbox-max` and `pqbox-paranoid`
+/// composite signatures run it.
+#[must_use]
+pub fn mldsa87_verify(public: &[u8], message: &[u8], ctx: &[u8], signature: &[u8]) -> bool {
+    mldsa_verify::<MlDsa87>(public, message, ctx, signature)
 }
 
 #[cfg(test)]

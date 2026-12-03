@@ -41,7 +41,9 @@
 //! | `pqbox-max` | ML-DSA-87 pk (2592) ‖ P-384 point (97) | ξ (32) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ ECDSA r‖s (96) |
 //! | `pqbox-paranoid` | ML-DSA-87 pk (2592) ‖ SLH-DSA pk (64) ‖ P-384 point (97) | ξ (32) ‖ SLH-DSA sk (128) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ SLH-DSA sig (29792) ‖ ECDSA r‖s (96) |
 
-use ml_dsa::{EncodedVerifyingKey, MlDsa65, MlDsa87, SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey};
+use ml_dsa::{
+    EncodedVerifyingKey, MlDsa65, MlDsa87, MlDsaParams, SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey,
+};
 use p384::ecdsa::signature::{Signer as _, Verifier as _};
 use sha2::Sha512;
 use sha3::{Digest, Sha3_256};
@@ -291,12 +293,8 @@ impl PublicKey {
         let m = message_representative(self.suite, &self.fingerprint, message);
 
         let ml_ok = match &self.ml {
-            MlVk::L65(vk) => {
-                ml_dsa::Signature::<MlDsa65>::try_from(ml_sig).is_ok_and(|s| vk.verify_with_context(&m, lbl, &s))
-            }
-            MlVk::L87(vk) => {
-                ml_dsa::Signature::<MlDsa87>::try_from(ml_sig).is_ok_and(|s| vk.verify_with_context(&m, lbl, &s))
-            }
+            MlVk::L65(vk) => mldsa_verify(vk, &m, lbl, ml_sig),
+            MlVk::L87(vk) => mldsa_verify(vk, &m, lbl, ml_sig),
         };
         #[cfg(feature = "paranoid")]
         let slh_ok = match &self.slh {
@@ -320,6 +318,39 @@ impl PublicKey {
             Err(Error::BadSignature)
         }
     }
+}
+
+/// ML-DSA signing as the composite signatures run it: FIPS 204 ML-DSA.Sign with context `ctx`,
+/// hedged with 32 bytes of `rnd` drawn from `rng` (an all-zero `rnd` gives the deterministic
+/// variant). Returns the encoded signature.
+pub(crate) fn mldsa_sign<P: MlDsaParams, R: Rng + ?Sized>(
+    sk: &MlSigningKey<P>,
+    message: &[u8],
+    ctx: &[u8],
+    rng: &mut R,
+) -> Result<Vec<u8>> {
+    Ok(sk
+        .expanded_key()
+        .sign_randomized(message, ctx, rng)
+        .map_err(|_| Error::InvalidParams("ML-DSA signing failed"))?
+        .encode()
+        .to_vec())
+}
+
+/// ML-DSA verification as the composite signatures run it: FIPS 204 ML-DSA.Verify with context
+/// `ctx` over an encoded signature of the exact length.
+pub(crate) fn mldsa_verify<P: MlDsaParams>(
+    vk: &MlVerifyingKey<P>,
+    message: &[u8],
+    ctx: &[u8],
+    signature: &[u8],
+) -> bool {
+    ml_dsa::Signature::<P>::try_from(signature).is_ok_and(|s| vk.verify_with_context(message, ctx, &s))
+}
+
+/// The encoded ML-DSA public key of the key pair derived from the seed `xi`.
+pub(crate) fn mldsa_public_key<P: MlDsaParams>(sk: &MlSigningKey<P>) -> Vec<u8> {
+    sk.expanded_key().verifying_key().encode().to_vec()
 }
 
 /// ECDSA P-384 (SHA-384) verification as the composite signatures run it: a fixed 96-byte
@@ -474,11 +505,11 @@ impl SecretKey {
         let xi = Zeroizing::new(ml_dsa::B32::try_from(ml_raw).map_err(|_| Error::InvalidLength("signing secret key"))?);
         let (ml, ml_pk) = if suite == Suite::XWing {
             let sk = Box::new(MlSigningKey::<MlDsa65>::from_seed(&xi));
-            let pk = sk.expanded_key().verifying_key().encode().to_vec();
+            let pk = mldsa_public_key(&sk);
             (MlSk::L65(sk), pk)
         } else {
             let sk = Box::new(MlSigningKey::<MlDsa87>::from_seed(&xi));
-            let pk = sk.expanded_key().verifying_key().encode().to_vec();
+            let pk = mldsa_public_key(&sk);
             (MlSk::L87(sk), pk)
         };
         #[cfg(feature = "paranoid")]
@@ -578,20 +609,10 @@ impl SecretKey {
         let lbl = label(suite);
         let m = message_representative(suite, &self.public.fingerprint, message);
         let mut raw = Vec::with_capacity(signature_len(suite));
-        match &self.ml {
-            MlSk::L65(sk) => raw.extend_from_slice(
-                &sk.expanded_key()
-                    .sign_randomized(&m, lbl, rng)
-                    .map_err(|_| Error::InvalidParams("ML-DSA signing failed"))?
-                    .encode(),
-            ),
-            MlSk::L87(sk) => raw.extend_from_slice(
-                &sk.expanded_key()
-                    .sign_randomized(&m, lbl, rng)
-                    .map_err(|_| Error::InvalidParams("ML-DSA signing failed"))?
-                    .encode(),
-            ),
-        }
+        raw.extend_from_slice(&match &self.ml {
+            MlSk::L65(sk) => mldsa_sign(sk, &m, lbl, rng)?,
+            MlSk::L87(sk) => mldsa_sign(sk, &m, lbl, rng)?,
+        });
         #[cfg(feature = "paranoid")]
         if let Some(sk) = &self.slh {
             let opt_rand: [u8; 32] = crate::random(rng);
