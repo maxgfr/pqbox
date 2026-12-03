@@ -14,9 +14,14 @@ pub const HMAC_LEN: usize = 32;
 
 /// HKDF-SHA-256 (extract then expand) to `len` bytes. An empty `salt` means no salt.
 ///
+/// `len` is checked before anything is allocated, so a hostile length costs nothing.
+///
 /// # Errors
 /// [`Error::InvalidParams`] when `len` exceeds [`HKDF_MAX_LEN`].
 pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], len: usize) -> Result<Zeroizing<Vec<u8>>> {
+    if len > HKDF_MAX_LEN {
+        return Err(Error::InvalidParams("HKDF output too long"));
+    }
     let mut out = Zeroizing::new(vec![0u8; len]);
     hkdf_sha256_into(ikm, salt, &[info], &mut out)?;
     Ok(out)
@@ -59,6 +64,19 @@ mod tests {
         assert_eq!(hkdf_sha256(b"k", b"", b"", HKDF_MAX_LEN).unwrap().len(), HKDF_MAX_LEN);
         assert!(hkdf_sha256(b"k", b"", b"", HKDF_MAX_LEN + 1).is_err());
         assert!(hkdf_sha256(b"k", b"", b"", 0).unwrap().is_empty());
+    }
+
+    /// Regression: the length used to be allocated before it was checked, so `usize::MAX`
+    /// panicked (capacity overflow) and `2^60` aborted the process (allocation failure).
+    #[test]
+    fn hkdf_rejects_huge_lengths_before_allocating() {
+        for len in [usize::MAX, 1 << 60, 1 << 40, 1 << 31, HKDF_MAX_LEN + 1] {
+            assert_eq!(
+                hkdf_sha256(b"k", b"", b"", len),
+                Err(Error::InvalidParams("HKDF output too long")),
+                "len {len}"
+            );
+        }
     }
 
     #[test]

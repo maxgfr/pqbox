@@ -19,6 +19,18 @@ fn err(e: Error) -> JsError {
     JsError::new(&format!("{}: {e}", e.code()))
 }
 
+/// A JavaScript number that must be an integer in `0..=max`. Taking an `f64` instead of a
+/// `usize` keeps wasm-bindgen from wrapping `-1` to `0xFFFFFFFF` (or truncating `0.5`, `NaN`,
+/// `2 ** 32`) before the value can be checked; it is rejected before anything is allocated.
+fn int_arg(value: f64, max: u32, what: &'static str) -> Result<u32, JsError> {
+    if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= f64::from(max) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Ok(value as u32)
+    } else {
+        Err(err(Error::InvalidParams(what)))
+    }
+}
+
 fn suite(name: &str) -> Result<Suite, JsError> {
     Suite::from_name(name).map_err(err)
 }
@@ -155,9 +167,12 @@ pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> 
 /// HKDF-SHA-256.
 ///
 /// # Errors
-/// `InvalidParams` when `length` exceeds 8160.
+/// `InvalidParams` when `length` is not an integer in `0..=8160`.
 #[wasm_bindgen(js_name = hkdfSha256)]
-pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], length: usize) -> Result<Vec<u8>, JsError> {
+pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], length: f64) -> Result<Vec<u8>, JsError> {
+    const MAX: u32 = 255 * 32;
+    const _: () = assert!(MAX as usize == kdf::HKDF_MAX_LEN);
+    let length = int_arg(length, MAX, "HKDF output too long")? as usize;
     Ok(kdf::hkdf_sha256(ikm, salt, info, length).map_err(err)?.to_vec())
 }
 

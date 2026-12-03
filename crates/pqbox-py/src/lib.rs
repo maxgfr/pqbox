@@ -4,9 +4,9 @@
 
 use pqbox::{Error, Suite, aead, hash, kdf, kem, password, sign};
 use pyo3::create_exception;
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyInt};
 use rand_core::UnwrapErr;
 
 create_exception!(
@@ -31,6 +31,19 @@ fn err(e: Error) -> PyErr {
 
 fn bytes<'py>(py: Python<'py>, b: &[u8]) -> Bound<'py, PyBytes> {
     PyBytes::new(py, b)
+}
+
+/// A non-negative integer argument of at most `max`. Any Python `int` is accepted: a negative or
+/// too large value raises `PqboxError` (`InvalidParams`) instead of an `OverflowError`, and it is
+/// rejected before anything is allocated. Other types raise `TypeError`.
+fn int_arg(value: &Bound<'_, PyAny>, max: u64, what: &'static str) -> PyResult<u64> {
+    if !value.is_instance_of::<PyInt>() {
+        return Err(PyTypeError::new_err(format!("{what} must be an int")));
+    }
+    match value.extract::<u64>() {
+        Ok(v) if v <= max => Ok(v),
+        _ => Err(err(Error::InvalidParams(what))),
+    }
 }
 
 fn suite(name: &str) -> PyResult<Suite> {
@@ -172,14 +185,19 @@ fn decrypt<'py>(py: Python<'py>, key: &[u8], data: &[u8], aad: &[u8]) -> PyResul
 }
 
 #[pyfunction]
-#[pyo3(signature = (ikm, salt = b"".as_slice(), info = b"".as_slice(), length = 32))]
+#[pyo3(signature = (ikm, salt = b"".as_slice(), info = b"".as_slice(), length = None))]
 fn hkdf_sha256<'py>(
     py: Python<'py>,
     ikm: &[u8],
     salt: &[u8],
     info: &[u8],
-    length: usize,
+    length: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
+    let length = match length {
+        None => 32,
+        Some(v) => usize::try_from(int_arg(v, kdf::HKDF_MAX_LEN as u64, "HKDF output too long")?)
+            .map_err(|_| err(Error::InvalidParams("HKDF output too long")))?,
+    };
     let out = kdf::hkdf_sha256(ikm, salt, info, length).map_err(err)?;
     Ok(bytes(py, &out))
 }

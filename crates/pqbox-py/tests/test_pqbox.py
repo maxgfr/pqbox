@@ -169,6 +169,29 @@ def test_hkdf_rfc5869_case_1():
         pqbox.hkdf_sha256(b"k", length=255 * 32 + 1)
 
 
+@pytest.mark.parametrize(
+    "length", [-1, -(2**70), 255 * 32 + 1, 2**31, 2**60, 2**64 - 1, 2**64, 2**200]
+)
+def test_hkdf_rejects_out_of_range_lengths(length):
+    # Regression: the length used to be allocated before it was checked, so 2**60 aborted the
+    # interpreter, 2**64 - 1 raised PanicException, and negative values raised OverflowError.
+    with pytest.raises(PqboxError) as exc:
+        pqbox.hkdf_sha256(b"k", length=length)
+    assert exc.value.code == "InvalidParams"
+    assert len(pqbox.hkdf_sha256(b"k", length=255 * 32)) == 255 * 32
+    assert pqbox.hkdf_sha256(b"k", length=0) == b""
+    assert len(pqbox.hkdf_sha256(b"k")) == 32
+
+
+@pytest.mark.parametrize("length", ["32", 32.0, None])
+def test_hkdf_length_must_be_an_int(length):
+    if length is None:
+        assert len(pqbox.hkdf_sha256(b"k", length=length)) == 32
+        return
+    with pytest.raises(TypeError):
+        pqbox.hkdf_sha256(b"k", length=length)
+
+
 def test_hmac_rfc4231_case_2():
     tag = pqbox.hmac_sha256(b"Jefe", b"what do ya want for nothing?")
     assert tag.hex() == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"

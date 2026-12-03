@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import * as raw from "../src/generated/pqbox_wasm.js";
 import {
   DEFAULT_SUITE,
+  HKDF_MAX_LENGTH,
   PqboxError,
   SUITES,
   type Suite,
@@ -137,6 +139,19 @@ describe("KDF and hashes (official vectors)", () => {
     });
     expect(toHex(okm)).toBe("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
     expect(codeOf(() => hkdfSha256(text("k"), { length: 8161 }))).toBe("InvalidParams");
+  });
+
+  it("rejects out-of-range HKDF lengths before allocating (TypeScript and Rust checks)", () => {
+    // Regression: -1 became 0xFFFFFFFF and trapped the module; large values grew its memory for good.
+    for (const length of [-1, 8161, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 32, 2 ** 53, 0x60000000]) {
+      expect(codeOf(() => hkdfSha256(text("k"), { length })), `length ${length}`).toBe("InvalidParams");
+      // The WebAssembly entry point checks on its own, for callers that bypass the wrapper.
+      expect(() => raw.hkdfSha256(text("k"), new Uint8Array(), new Uint8Array(), length)).toThrow(/^InvalidParams: /);
+    }
+    expect(hkdfSha256(text("k"), { length: HKDF_MAX_LENGTH }).length).toBe(8160);
+    expect(hkdfSha256(text("k"), { length: 0 }).length).toBe(0);
+    expect(hkdfSha256(text("k")).length).toBe(32);
+    expect(toHex(sha256(text("abc")))).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   });
 
   it("HMAC-SHA-256, RFC 4231 test case 2", () => {

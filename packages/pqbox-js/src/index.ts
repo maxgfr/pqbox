@@ -72,6 +72,21 @@ function call<T>(f: () => T): T {
   }
 }
 
+/** Largest HKDF-SHA-256 output, in bytes (255 blocks of 32). */
+export const HKDF_MAX_LENGTH = 8160;
+
+/**
+ * Checks that a numeric option is an integer in `0..=max` before it reaches WebAssembly, where a
+ * negative or fractional number would otherwise be converted to a huge unsigned integer.
+ */
+function intOption(value: number | undefined, fallback: number, max: number, what: string): number {
+  const v = value ?? fallback;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > max) {
+    throw new PqboxError("InvalidParams", `invalid parameter: ${what}`);
+  }
+  return v;
+}
+
 const utf8 = new TextEncoder();
 const bytes = (v: string | Uint8Array): Uint8Array => (typeof v === "string" ? utf8.encode(v) : v);
 
@@ -167,15 +182,17 @@ export function decrypt(key: Uint8Array, data: Uint8Array, options: DecryptOptio
 export interface HkdfOptions {
   salt?: Uint8Array;
   info?: Uint8Array;
-  /** Output length in bytes, 32 by default, at most 8160. */
+  /**
+   * Output length in bytes: an integer from 0 to {@link HKDF_MAX_LENGTH} (8160), 32 by default.
+   * Anything else throws `PqboxError` (`InvalidParams`) before any memory is allocated.
+   */
   length?: number;
 }
 
 /** HKDF-SHA-256 (RFC 5869). */
 export function hkdfSha256(ikm: Uint8Array, options: HkdfOptions = {}): Uint8Array {
-  return call(() =>
-    wasm.hkdfSha256(ikm, options.salt ?? new Uint8Array(), options.info ?? new Uint8Array(), options.length ?? 32),
-  );
+  const length = intOption(options.length, 32, HKDF_MAX_LENGTH, "HKDF output too long");
+  return call(() => wasm.hkdfSha256(ikm, options.salt ?? new Uint8Array(), options.info ?? new Uint8Array(), length));
 }
 
 /** HMAC-SHA-256. */
