@@ -1,0 +1,35 @@
+name: Upstream watch
+
+# Every Monday: advisories (cargo audit, cargo deny), new releases of the crates pqbox pins
+# (a pre-release going stable, such as slh-dsa 0.2.0), and how the alternatives in
+# scripts/watch/candidates.toml compare. The report goes to one issue, "Upstream watch report"
+# (label upstream-watch), which gets a comment only when a new alert appears.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Upstream watch report
+    if: github.repository == 'maxgfr/pqbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-audit@0.22.2,cargo-deny@0.22.2
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/watch/upstream_watch.py

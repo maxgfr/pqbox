@@ -1,0 +1,57 @@
+# Crates watched by scripts/watch/upstream_watch.py, by primitive. `current` is the crate pqbox
+# uses (a list when it uses several, empty when it uses none); `candidates` are the alternatives worth switching to one day.
+#
+# The weekly report flags an alternative whose recent downloads (crates.io, last 90 days) overtake
+# the current crate (the most downloaded one, for a list), and a current crate with no release in 12 months. Crates in `general` are
+# whole libraries (TLS stacks, liboqs bindings) whose downloads say nothing about one primitive:
+# they are listed but never compared.
+
+general = ["aws-lc-rs", "oqs", "ring"]
+
+[[primitive]]
+name = "ML-KEM"
+current = "ml-kem"
+candidates = ["libcrux-ml-kem", "aws-lc-rs", "pqcrypto-mlkem", "oqs"]
+
+[[primitive]]
+name = "ML-DSA"
+current = "ml-dsa"
+candidates = ["libcrux-ml-dsa", "aws-lc-rs", "pqcrypto-mldsa"]
+
+[[primitive]]
+name = "SLH-DSA"
+current = "slh-dsa"
+candidates = ["pqcrypto-sphincsplus"]
+
+[[primitive]]
+name = "X-Wing"
+current = "x-wing"
+candidates = []
+
+[[primitive]]
+name = "HQC"
+current = ""
+candidates = ["pqcrypto-hqc"]
+# Any crate whose name contains this, found by a crates.io search, is a candidate; a new one
+# raises an alert.
+search = "hqc"
+
+[[primitive]]
+name = "Classic McEliece"
+current = "classic-mceliece-rust"
+candidates = ["pqcrypto-classicmceliece"]
+
+[[primitive]]
+name = "P-384"
+current = "p384"
+candidates = ["aws-lc-rs"]
+
+[[primitive]]
+name = "AEAD (XChaCha20-Poly1305, AES-256-GCM)"
+current = ["chacha20poly1305", "aes-gcm"]
+candidates = ["aws-lc-rs", "ring", "libcrux-chacha20poly1305"]
+
+[[primitive]]
+name = "Argon2"
+current = "argon2"
+candidates = ["rust-argon2"]
