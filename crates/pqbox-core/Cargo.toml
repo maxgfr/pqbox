@@ -1,0 +1,52 @@
+[package]
+name = "pqbox"
+description = "Post-quantum crypto toolkit: hybrid ML-KEM-1024 + P-384 sealed boxes, composite ML-DSA-87 signatures, an opt-in paranoid suite adding Classic McEliece and SLH-DSA, AEAD, KDF, hashing and Argon2id"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+# The vendored test vectors (11 MB) and the fuzz crate stay in the repository.
+exclude = ["tests/", "fuzz/"]
+keywords = ["post-quantum", "crypto", "x-wing", "ml-dsa", "ml-kem"]
+categories = ["cryptography"]
+
+[lib]
+name = "pqbox"
+path = "src/lib.rs"
+
+[dependencies]
+x-wing = { version = "=0.1.1", features = ["zeroize"] }
+ml-kem = { version = "=0.3.3", default-features = false, features = ["zeroize"] }
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["alloc", "aes", "zeroize"] }
+hkdf = "=0.13.0"
+hmac = "=0.13.0"
+sha2 = { version = "=0.11.1", default-features = false }
+sha3 = { version = "=0.12.0", default-features = false }
+blake3 = { version = "=1.8.9", default-features = false }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize", "password-hash"] }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = { version = "=1.9.1", features = ["derive"] }
+rand_core = "=0.10.1"
+thiserror = "2.0.21"
+slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"] }
+classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
+rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false }
+
+[dev-dependencies]
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64ct = "1.8.3"
+proptest = "1.12.0"
+criterion = { version = "0.8.2", default-features = false }
+
+[[bench]]
+name = "primitives"
+harness = false

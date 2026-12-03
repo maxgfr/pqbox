@@ -1,0 +1,4 @@
+# WebAssembly only: the default 1 MiB linear-memory stack is too small for ML-KEM/ML-DSA/SLH-DSA
+# (large on-stack arrays) and Classic McEliece key generation. 8 MiB is reserved (2 MiB measured as enough, kept with 4x headroom).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

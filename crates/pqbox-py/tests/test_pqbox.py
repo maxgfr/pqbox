@@ -1,0 +1,207 @@
+"""Tests of the pqbox Python bindings."""
+
+import pytest
+
+import pqbox
+from pqbox import PqboxError
+
+FAST_SUITES = ["xwing", "pqbox-max"]
+
+
+def flip(data: bytes, index: int) -> bytes:
+    b = bytearray(data)
+    b[index] ^= 0x01
+    return bytes(b)
+
+
+@pytest.fixture(scope="module")
+def paranoid_kem():
+    return pqbox.kem_keygen("pqbox-paranoid")
+
+
+@pytest.fixture(scope="module")
+def paranoid_sign():
+    return pqbox.sign_keygen("pqbox-paranoid")
+
+
+def test_constants():
+    assert pqbox.SUITES == ("xwing", "pqbox-max", "pqbox-paranoid")
+    assert pqbox.DEFAULT_SUITE == "pqbox-max"
+    assert isinstance(pqbox.__version__, str)
+    assert issubclass(PqboxError, ValueError)
+
+
+@pytest.mark.parametrize("suite", FAST_SUITES)
+def test_kem_round_trip(suite):
+    pk, sk = pqbox.kem_keygen(suite)
+    assert pk[:3] == b"PQB" and pk[3] == 1
+    ct, ss = pqbox.kem_encapsulate(pk)
+    assert len(ss) == 32
+    assert pqbox.kem_decapsulate(sk, ct) == ss
+    _, other = pqbox.kem_keygen(suite)
+    assert pqbox.kem_decapsulate(other, ct) != ss
+
+
+def test_default_suite_is_max():
+    pk, _ = pqbox.kem_keygen()
+    assert pk[5] == 0x02
+
+
+@pytest.mark.parametrize("suite", FAST_SUITES)
+def test_seal_round_trip_tamper_and_wrong_key(suite):
+    pk, sk = pqbox.kem_keygen(suite)
+    for msg in (b"", b"x", b"attack at dawn" * 100):
+        sealed = pqbox.seal(pk, msg)
+        assert pqbox.open(sk, sealed) == msg
+    sealed = pqbox.seal(pk, b"secret")
+    for i in (0, 3, 6, 100, len(sealed) - 1):
+        with pytest.raises(PqboxError):
+            pqbox.open(sk, flip(sealed, i))
+    with pytest.raises(PqboxError) as exc:
+        pqbox.open(sk, flip(sealed, len(sealed) - 1))
+    assert exc.value.code == "Decrypt"
+    _, other = pqbox.kem_keygen(suite)
+    with pytest.raises(PqboxError):
+        pqbox.open(other, sealed)
+    with pytest.raises(PqboxError):
+        pqbox.open(sk, sealed[:-1])
+
+
+@pytest.mark.parametrize("suite", FAST_SUITES)
+def test_sign_round_trip_tamper_and_wrong_key(suite):
+    pk, sk = pqbox.sign_keygen(suite)
+    sig = pqbox.sign(sk, b"hello")
+    assert pqbox.verify(pk, b"hello", sig)
+    assert not pqbox.verify(pk, b"hellO", sig)
+    assert not pqbox.verify(pk, b"hello", flip(sig, 10))
+    assert not pqbox.verify(pk, b"hello", flip(sig, len(sig) - 1))
+    other, _ = pqbox.sign_keygen(suite)
+    assert not pqbox.verify(other, b"hello", sig)
+    with pytest.raises(PqboxError):
+        pqbox.verify(pk, b"hello", sig[:-1])
+
+
+def test_paranoid_kem_and_seal(paranoid_kem):
+    pk, sk = paranoid_kem
+    assert pk[5] == 0x03
+    ct, ss = pqbox.kem_encapsulate(pk)
+    assert pqbox.kem_decapsulate(sk, ct) == ss
+    sealed = pqbox.seal(pk, b"for decades")
+    assert pqbox.open(sk, sealed) == b"for decades"
+    with pytest.raises(PqboxError):
+        pqbox.open(sk, flip(sealed, len(sealed) - 1))
+
+
+def test_paranoid_sign(paranoid_sign):
+    pk, sk = paranoid_sign
+    sig = pqbox.sign(sk, b"archive")
+    assert pqbox.verify(pk, b"archive", sig)
+    assert not pqbox.verify(pk, b"archive", flip(sig, len(sig) - 1))
+    assert not pqbox.verify(pk, b"archivE", sig)
+
+
+def test_cross_suite_rejection():
+    xpk, xsk = pqbox.kem_keygen("xwing")
+    mpk, msk = pqbox.kem_keygen("pqbox-max")
+    sealed = pqbox.seal(mpk, b"m")
+    with pytest.raises(PqboxError) as exc:
+        pqbox.open(xsk, sealed)
+    assert exc.value.code == "SuiteMismatch"
+    ct, _ = pqbox.kem_encapsulate(xpk)
+    with pytest.raises(PqboxError):
+        pqbox.kem_decapsulate(msk, ct)
+    spk, ssk = pqbox.sign_keygen("pqbox-max")
+    xspk, _ = pqbox.sign_keygen("xwing")
+    sig = pqbox.sign(ssk, b"m")
+    with pytest.raises(PqboxError) as exc:
+        pqbox.verify(xspk, b"m", sig)
+    assert exc.value.code == "SuiteMismatch"
+    # A KEM key is not a signing key.
+    with pytest.raises(PqboxError) as exc:
+        pqbox.verify(mpk, b"m", sig)
+    assert exc.value.code == "WrongKind"
+
+
+def test_header_errors():
+    pk, sk = pqbox.kem_keygen("xwing")
+    with pytest.raises(PqboxError) as exc:
+        pqbox.seal(b"nope", b"")
+    assert exc.value.code == "BadMagic"
+    bad = bytearray(pk)
+    bad[3] = 2
+    with pytest.raises(PqboxError) as exc:
+        pqbox.seal(bytes(bad), b"")
+    assert exc.value.code == "UnsupportedVersion"
+    assert "UnsupportedVersion" in str(exc.value)
+    bad = bytearray(pk)
+    bad[5] = 0x7F
+    with pytest.raises(PqboxError) as exc:
+        pqbox.seal(bytes(bad), b"")
+    assert exc.value.code == "UnknownSuite"
+    with pytest.raises(PqboxError):
+        pqbox.kem_keygen("rsa")
+
+
+@pytest.mark.parametrize("algorithm", ["xchacha20poly1305", "aes256gcm"])
+def test_aead(algorithm):
+    key = pqbox.generate_key()
+    assert len(key) == 32
+    ct = pqbox.encrypt(key, b"data", aad=b"hdr", algorithm=algorithm)
+    assert pqbox.decrypt(key, ct, aad=b"hdr") == b"data"
+    with pytest.raises(PqboxError):
+        pqbox.decrypt(key, ct, aad=b"other")
+    with pytest.raises(PqboxError):
+        pqbox.decrypt(key, flip(ct, len(ct) - 1), aad=b"hdr")
+    with pytest.raises(PqboxError):
+        pqbox.decrypt(pqbox.generate_key(), ct, aad=b"hdr")
+    with pytest.raises(PqboxError):
+        pqbox.encrypt(b"short", b"data")
+
+
+def test_hkdf_rfc5869_case_1():
+    okm = pqbox.hkdf_sha256(
+        bytes([0x0B] * 22), salt=bytes(range(0x00, 0x0D)), info=bytes(range(0xF0, 0xFA)), length=42
+    )
+    assert okm.hex() == (
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    )
+    with pytest.raises(PqboxError):
+        pqbox.hkdf_sha256(b"k", length=255 * 32 + 1)
+
+
+def test_hmac_rfc4231_case_2():
+    tag = pqbox.hmac_sha256(b"Jefe", b"what do ya want for nothing?")
+    assert tag.hex() == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    assert pqbox.hmac_sha256_verify(b"Jefe", b"what do ya want for nothing?", tag)
+    assert not pqbox.hmac_sha256_verify(b"Jefe", b"what do ya want for nothing!", tag)
+    assert not pqbox.hmac_sha256_verify(b"Jefe", b"what do ya want for nothing?", tag[:16])
+
+
+def test_hashes():
+    assert pqbox.sha256(b"abc").hex() == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+    assert pqbox.sha3_256(b"abc").hex() == (
+        "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+    )
+    assert pqbox.blake3(b"").hex() == (
+        "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    )
+    assert pqbox.hash(b"abc", "sha3-256") == pqbox.sha3_256(b"abc")
+    assert pqbox.hash(b"abc") == pqbox.sha256(b"abc")
+    with pytest.raises(PqboxError):
+        pqbox.hash(b"abc", "md5")
+
+
+def test_password():
+    phc = pqbox.password_hash("correct horse", m_cost=256, t_cost=1)
+    assert phc.startswith("$argon2id$v=19$m=256,t=1,p=1$")
+    assert pqbox.password_verify("correct horse", phc)
+    assert pqbox.password_verify(b"correct horse", phc)
+    assert not pqbox.password_verify("wrong", phc)
+    with pytest.raises(PqboxError) as exc:
+        pqbox.password_verify("x", "not a hash")
+    assert exc.value.code == "InvalidPasswordHash"
+    # Argon2 reference implementation vector (also in the Rust KATs).
+    ref = "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4"
+    assert pqbox.password_verify(b"password", ref)

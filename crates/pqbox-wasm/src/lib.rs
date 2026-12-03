@@ -1,0 +1,232 @@
+//! WebAssembly bindings of `pqbox` for the `pqbox` npm package.
+//!
+//! Every function takes and returns `Uint8Array`s. Errors surface as JavaScript `Error`s whose
+//! message is `"<Code>: <description>"`, where `<Code>` is [`pqbox::Error::code`].
+#![forbid(unsafe_code)]
+
+use getrandom::SysRng;
+use js_sys::{Object, Reflect, Uint8Array};
+use pqbox::{Error, Suite, aead, kdf, kem, password};
+use pqbox::{hash as hashes, seal as sealed_box, sign as signatures};
+use rand_core::UnwrapErr;
+use wasm_bindgen::prelude::*;
+
+fn rng() -> UnwrapErr<SysRng> {
+    UnwrapErr(SysRng)
+}
+
+fn err(e: Error) -> JsError {
+    JsError::new(&format!("{}: {e}", e.code()))
+}
+
+fn suite(name: &str) -> Result<Suite, JsError> {
+    Suite::from_name(name).map_err(err)
+}
+
+fn pair(a_name: &str, a: &[u8], b_name: &str, b: &[u8]) -> Result<Object, JsError> {
+    let o = Object::new();
+    Reflect::set(&o, &JsValue::from_str(a_name), &Uint8Array::from(a).into())
+        .map_err(|_| JsError::new("Internal: cannot build result object"))?;
+    Reflect::set(&o, &JsValue::from_str(b_name), &Uint8Array::from(b).into())
+        .map_err(|_| JsError::new("Internal: cannot build result object"))?;
+    Ok(o)
+}
+
+/// The package version.
+#[wasm_bindgen]
+#[must_use]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Generates a KEM key pair: `{ publicKey, secretKey }`.
+///
+/// # Errors
+/// `InvalidParams` for an unknown suite.
+#[wasm_bindgen(js_name = kemKeygen)]
+pub fn kem_keygen(suite_name: &str) -> Result<Object, JsError> {
+    let sk = kem::SecretKey::generate(suite(suite_name)?, &mut rng()).map_err(err)?;
+    pair("publicKey", &sk.public_key().to_bytes(), "secretKey", &sk.to_bytes())
+}
+
+/// Encapsulates to a public key: `{ ciphertext, sharedSecret }`.
+///
+/// # Errors
+/// Parse errors of the public key.
+#[wasm_bindgen(js_name = kemEncapsulate)]
+pub fn kem_encapsulate(public_key: &[u8]) -> Result<Object, JsError> {
+    let pk = kem::PublicKey::from_bytes(public_key).map_err(err)?;
+    let (ct, ss) = pk.encapsulate(&mut rng()).map_err(err)?;
+    pair("ciphertext", &ct.to_bytes(), "sharedSecret", ss.as_bytes())
+}
+
+/// Decapsulates a ciphertext into the 32-byte shared secret.
+///
+/// # Errors
+/// Parse errors, `SuiteMismatch` or `Decrypt`.
+#[wasm_bindgen(js_name = kemDecapsulate)]
+pub fn kem_decapsulate(secret_key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, JsError> {
+    let sk = kem::SecretKey::from_bytes(secret_key).map_err(err)?;
+    let ct = kem::Ciphertext::from_bytes(ciphertext).map_err(err)?;
+    Ok(sk.decapsulate(&ct).map_err(err)?.as_bytes().to_vec())
+}
+
+/// Generates a signing key pair: `{ publicKey, secretKey }`.
+///
+/// # Errors
+/// `InvalidParams` for an unknown suite.
+#[wasm_bindgen(js_name = signKeygen)]
+pub fn sign_keygen(suite_name: &str) -> Result<Object, JsError> {
+    let sk = signatures::SecretKey::generate(suite(suite_name)?, &mut rng()).map_err(err)?;
+    pair("publicKey", &sk.public_key().to_bytes(), "secretKey", &sk.to_bytes())
+}
+
+/// Signs a message.
+///
+/// # Errors
+/// Parse errors of the secret key.
+#[wasm_bindgen(js_name = sign)]
+pub fn sign_message(secret_key: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
+    let sk = signatures::SecretKey::from_bytes(secret_key).map_err(err)?;
+    Ok(sk.sign(message, &mut rng()).map_err(err)?.to_bytes())
+}
+
+/// Verifies a signature: `false` when it does not verify, an error for malformed input.
+///
+/// # Errors
+/// Parse errors and `SuiteMismatch`.
+#[wasm_bindgen]
+pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, JsError> {
+    let pk = signatures::PublicKey::from_bytes(public_key).map_err(err)?;
+    let sig = signatures::Signature::from_bytes(signature).map_err(err)?;
+    match pk.verify(message, &sig) {
+        Ok(()) => Ok(true),
+        Err(Error::BadSignature) => Ok(false),
+        Err(e) => Err(err(e)),
+    }
+}
+
+/// Seals a message to a KEM public key.
+///
+/// # Errors
+/// Parse errors of the public key.
+#[wasm_bindgen(js_name = seal)]
+pub fn seal_box(public_key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, JsError> {
+    let pk = kem::PublicKey::from_bytes(public_key).map_err(err)?;
+    sealed_box::seal(&pk, plaintext, &mut rng()).map_err(err)
+}
+
+/// Opens a sealed box.
+///
+/// # Errors
+/// Parse errors, `SuiteMismatch` or `Decrypt`.
+#[wasm_bindgen]
+pub fn open(secret_key: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+    let sk = kem::SecretKey::from_bytes(secret_key).map_err(err)?;
+    sealed_box::open(&sk, sealed).map_err(err)
+}
+
+/// A fresh random 32-byte AEAD key.
+#[wasm_bindgen(js_name = generateKey)]
+#[must_use]
+pub fn generate_key() -> Vec<u8> {
+    aead::generate_key(&mut rng()).to_vec()
+}
+
+/// AEAD encryption with a random nonce.
+///
+/// # Errors
+/// `InvalidParams` for an unknown algorithm, `InvalidLength` for a bad key.
+#[wasm_bindgen]
+pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
+    let alg = aead::Algorithm::from_name(algorithm).map_err(err)?;
+    aead::encrypt(alg, key, plaintext, aad, &mut rng()).map_err(err)
+}
+
+/// AEAD decryption.
+///
+/// # Errors
+/// Parse errors or `Decrypt`.
+#[wasm_bindgen]
+pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> {
+    aead::decrypt(key, data, aad).map_err(err)
+}
+
+/// HKDF-SHA-256.
+///
+/// # Errors
+/// `InvalidParams` when `length` exceeds 8160.
+#[wasm_bindgen(js_name = hkdfSha256)]
+pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], length: usize) -> Result<Vec<u8>, JsError> {
+    Ok(kdf::hkdf_sha256(ikm, salt, info, length).map_err(err)?.to_vec())
+}
+
+/// HMAC-SHA-256.
+///
+/// # Errors
+/// Never in practice.
+#[wasm_bindgen(js_name = hmacSha256)]
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(kdf::hmac_sha256(key, message).map_err(err)?.to_vec())
+}
+
+/// Constant-time HMAC-SHA-256 tag check.
+#[wasm_bindgen(js_name = hmacSha256Verify)]
+#[must_use]
+pub fn hmac_sha256_verify(key: &[u8], message: &[u8], tag: &[u8]) -> bool {
+    kdf::hmac_sha256_verify(key, message, tag)
+}
+
+/// SHA-256.
+#[wasm_bindgen]
+#[must_use]
+pub fn sha256(data: &[u8]) -> Vec<u8> {
+    hashes::sha256(data).to_vec()
+}
+
+/// SHA3-256.
+#[wasm_bindgen]
+#[must_use]
+pub fn sha3_256(data: &[u8]) -> Vec<u8> {
+    hashes::sha3_256(data).to_vec()
+}
+
+/// BLAKE3 (32 bytes).
+#[wasm_bindgen]
+#[must_use]
+pub fn blake3(data: &[u8]) -> Vec<u8> {
+    hashes::blake3(data).to_vec()
+}
+
+/// Hashes with a named algorithm (`sha256`, `sha3-256`, `blake3`).
+///
+/// # Errors
+/// `InvalidParams` for an unknown algorithm.
+#[wasm_bindgen(js_name = hash)]
+pub fn hash_named(data: &[u8], algorithm: &str) -> Result<Vec<u8>, JsError> {
+    let alg = hashes::Algorithm::from_name(algorithm).map_err(err)?;
+    Ok(hashes::hash(alg, data).to_vec())
+}
+
+/// Argon2id password hash as a PHC string.
+///
+/// # Errors
+/// `InvalidParams` for out-of-range costs.
+#[wasm_bindgen(js_name = passwordHash)]
+pub fn password_hash(password: &[u8], m_cost: u32, t_cost: u32, p_cost: u32) -> Result<String, JsError> {
+    let params = password::Params { m_cost, t_cost, p_cost };
+    password::hash_password(password, params, &mut rng()).map_err(err)
+}
+
+/// Checks a password: `false` on mismatch, an error for an invalid hash string.
+///
+/// # Errors
+/// `InvalidPasswordHash`.
+#[wasm_bindgen(js_name = passwordVerify)]
+pub fn password_verify(password: &[u8], phc: &str) -> Result<bool, JsError> {
+    match password::verify_password(password, phc) {
+        Ok(()) => Ok(true),
+        Err(Error::PasswordMismatch) => Ok(false),
+        Err(e) => Err(err(e)),
+    }
+}

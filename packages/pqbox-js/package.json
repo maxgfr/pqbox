@@ -1,0 +1,46 @@
+{
+  "name": "pqbox",
+  "version": "0.1.0",
+  "description": "Post-quantum crypto toolkit (ML-KEM, ML-DSA, SLH-DSA, Classic McEliece hybrids, sealed boxes, AEAD, KDF, hashing, Argon2id) compiled from Rust to WebAssembly",
+  "license": "MIT",
+  "author": "maxgfr",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxgfr/pqbox.git",
+    "directory": "packages/pqbox-js"
+  },
+  "homepage": "https://github.com/maxgfr/pqbox#readme",
+  "keywords": ["post-quantum", "crypto", "ml-kem", "ml-dsa", "slh-dsa", "x-wing", "sealed-box", "wasm"],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build": "npm run build:wasm && tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "node scripts/copy-docs.mjs",
+    "test": "vitest run"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

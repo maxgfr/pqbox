@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/pqbox-core", "crates/pqbox-cli", "crates/pqbox-py", "crates/pqbox-wasm"]
+exclude = ["crates/pqbox-core/fuzz"]
+default-members = ["crates/pqbox-core", "crates/pqbox-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/maxgfr/pqbox"
+rust-version = "1.90"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# Size-optimized WebAssembly: `cargo build -p pqbox-wasm --profile wasm --target wasm32-unknown-unknown`.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+
+# Debug builds and tests run every dependency optimized: unoptimized ML-KEM, ML-DSA, SLH-DSA,
+# Classic McEliece, P-384 and Argon2 make the test suite take many minutes.
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,17 @@
+/target
+**/target
+node_modules/
+dist/
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+*.so
+*.whl
+.pytest_cache/
+.impeccable/
+packages/pqbox-js/src/generated/
+crates/pqbox-core/fuzz/corpus/
+crates/pqbox-core/fuzz/artifacts/
+crates/pqbox-core/fuzz/coverage/
+.DS_Store

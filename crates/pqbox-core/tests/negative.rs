@@ -1,0 +1,325 @@
+//! Negative tests for every suite: truncation, extension, bit flips in every field, wrong
+//! version/suite/type bytes, degenerate classical keys, and each component of a composite
+//! signature failing on its own.
+
+use std::sync::OnceLock;
+
+use pqbox::format::HEADER_LEN;
+use pqbox::{Error, Suite, kem, seal, sign};
+use rand_core::UnwrapErr;
+
+fn rng() -> UnwrapErr<getrandom::SysRng> {
+    UnwrapErr(getrandom::SysRng)
+}
+
+fn kem_key(suite: Suite) -> &'static kem::SecretKey {
+    static KEYS: OnceLock<Vec<kem::SecretKey>> = OnceLock::new();
+    let keys = KEYS.get_or_init(|| {
+        Suite::ALL
+            .iter()
+            .map(|s| kem::SecretKey::generate(*s, &mut rng()).unwrap())
+            .collect()
+    });
+    &keys[usize::from(suite.id() - 1)]
+}
+
+fn sign_key(suite: Suite) -> &'static sign::SecretKey {
+    static KEYS: OnceLock<Vec<sign::SecretKey>> = OnceLock::new();
+    let keys = KEYS.get_or_init(|| {
+        Suite::ALL
+            .iter()
+            .map(|s| sign::SecretKey::generate(*s, &mut rng()).unwrap())
+            .collect()
+    });
+    &keys[usize::from(suite.id() - 1)]
+}
+
+/// Positions to flip: every header byte, both sides of every field boundary, and ~256 positions
+/// spread over the whole object.
+fn positions(len: usize, boundaries: &[usize]) -> Vec<usize> {
+    let mut p: Vec<usize> = (0..HEADER_LEN).collect();
+    for &b in boundaries {
+        for d in [0usize, 1, 2] {
+            if b >= d && b - d < len {
+                p.push(b - d);
+            }
+            if b + d < len {
+                p.push(b + d);
+            }
+        }
+    }
+    p.extend((0..len).step_by(len / 256 + 1));
+    p.push(len - 1);
+    p.sort_unstable();
+    p.dedup();
+    p
+}
+
+/// Every object parser rejects truncation, extension, a bad version, an unknown suite and a
+/// mismatched object type.
+fn check_framing<T: std::fmt::Debug>(bytes: &[u8], parse: impl Fn(&[u8]) -> Result<T, Error>) {
+    parse(bytes).unwrap();
+    assert!(parse(&bytes[..bytes.len() - 1]).is_err(), "truncated");
+    assert!(parse(&[bytes, &[0u8]].concat()).is_err(), "extended");
+    assert!(parse(&bytes[..HEADER_LEN]).is_err(), "header only");
+    assert!(parse(&[]).is_err(), "empty");
+    let mut b = bytes.to_vec();
+    b[0] ^= 1;
+    assert_eq!(parse(&b).unwrap_err(), Error::BadMagic);
+    let mut b = bytes.to_vec();
+    b[3] = 2;
+    assert_eq!(parse(&b).unwrap_err(), Error::UnsupportedVersion(2));
+    let mut b = bytes.to_vec();
+    b[4] = 0x7e;
+    assert_eq!(parse(&b).unwrap_err(), Error::UnknownKind(0x7e));
+    let mut b = bytes.to_vec();
+    b[5] = 0x09;
+    assert_eq!(parse(&b).unwrap_err(), Error::UnknownSuite(9));
+    // Relabeling the suite never yields a valid object (the lengths differ between suites).
+    for other in Suite::ALL {
+        let mut b = bytes.to_vec();
+        if b[5] != other.id() {
+            b[5] = other.id();
+            assert!(parse(&b).is_err(), "relabeled as {other}");
+        }
+    }
+}
+
+#[test]
+fn kem_objects_framing() {
+    for suite in Suite::ALL {
+        let sk = kem_key(suite);
+        let (ct, _) = sk.public_key().encapsulate(&mut rng()).unwrap();
+        check_framing(&sk.public_key().to_bytes(), kem::PublicKey::from_bytes);
+        check_framing(&sk.to_bytes(), kem::SecretKey::from_bytes);
+        check_framing(&ct.to_bytes(), kem::Ciphertext::from_bytes);
+        // Mismatched key types.
+        assert!(matches!(
+            kem::SecretKey::from_bytes(&sk.public_key().to_bytes()),
+            Err(Error::WrongKind { .. })
+        ));
+        assert!(matches!(
+            kem::PublicKey::from_bytes(&sign_key(suite).public_key().to_bytes()),
+            Err(Error::WrongKind { .. })
+        ));
+    }
+}
+
+#[test]
+fn sign_objects_framing() {
+    for suite in Suite::ALL {
+        let sk = sign_key(suite);
+        let sig = sk.sign(b"m", &mut rng()).unwrap();
+        check_framing(&sk.public_key().to_bytes(), sign::PublicKey::from_bytes);
+        check_framing(&sk.to_bytes(), sign::SecretKey::from_bytes);
+        check_framing(&sig.to_bytes(), sign::Signature::from_bytes);
+        assert!(matches!(
+            sign::PublicKey::from_bytes(&kem_key(suite).public_key().to_bytes()),
+            Err(Error::WrongKind { .. })
+        ));
+    }
+}
+
+#[test]
+fn sealed_box_every_field_flip() {
+    for suite in Suite::ALL {
+        let sk = kem_key(suite);
+        let sealed = seal::seal(sk.public_key(), b"attack at dawn", &mut rng()).unwrap();
+        let ct_len = kem::ciphertext_len(suite);
+        let mut boundaries = vec![HEADER_LEN, HEADER_LEN + kem::MLKEM1024_CT_LEN, HEADER_LEN + ct_len];
+        if suite == Suite::Paranoid {
+            boundaries.push(HEADER_LEN + kem::MLKEM1024_CT_LEN + kem::MCELIECE_CT_LEN);
+        }
+        boundaries.push(HEADER_LEN + ct_len + 24); // nonce | ciphertext
+        boundaries.push(sealed.len() - 16); // tag
+        for i in positions(sealed.len(), &boundaries) {
+            for bit in [0x01u8, 0x80] {
+                let mut t = sealed.clone();
+                t[i] ^= bit;
+                assert!(
+                    seal::open(sk, &t).is_err(),
+                    "{suite}: flip {bit:#x} at {i} went unnoticed"
+                );
+            }
+        }
+        assert!(seal::open(sk, &sealed[..sealed.len() - 1]).is_err());
+        assert!(seal::open(sk, &[&sealed[..], b"x"].concat()).is_err());
+        assert_eq!(seal::open(sk, &sealed).unwrap(), b"attack at dawn");
+    }
+}
+
+#[test]
+fn sealed_box_wrong_key_and_suite() {
+    for suite in Suite::ALL {
+        let sealed = seal::seal(kem_key(suite).public_key(), b"x", &mut rng()).unwrap();
+        let other = kem::SecretKey::generate(suite, &mut rng()).unwrap();
+        assert_eq!(seal::open(&other, &sealed), Err(Error::Decrypt), "{suite}");
+        for s2 in Suite::ALL.into_iter().filter(|s| *s != suite) {
+            assert!(
+                matches!(seal::open(kem_key(s2), &sealed), Err(Error::SuiteMismatch { .. })),
+                "{suite} box opened with {s2} key"
+            );
+        }
+    }
+}
+
+#[test]
+fn degenerate_classical_kem_keys() {
+    // X-Wing: a low-order X25519 public key (the last 32 bytes) is rejected.
+    let mut pk = kem_key(Suite::XWing).public_key().as_raw().to_vec();
+    let n = pk.len();
+    pk[n - 32..].fill(0);
+    assert_eq!(kem::PublicKey::from_raw(Suite::XWing, &pk), Err(Error::InvalidKey));
+    pk[n - 32] = 1;
+    assert_eq!(kem::PublicKey::from_raw(Suite::XWing, &pk), Err(Error::InvalidKey));
+
+    for suite in [Suite::Max, Suite::Paranoid] {
+        let raw = kem_key(suite).public_key().as_raw().to_vec();
+        let n = raw.len();
+        // Point off the curve (y changed), compressed form, identity-like encodings.
+        let mut off = raw.clone();
+        off[n - 1] ^= 1;
+        assert_eq!(kem::PublicKey::from_raw(suite, &off), Err(Error::InvalidKey), "{suite}");
+        let mut zero = raw.clone();
+        zero[n - 97..].fill(0);
+        assert_eq!(
+            kem::PublicKey::from_raw(suite, &zero),
+            Err(Error::InvalidKey),
+            "{suite}"
+        );
+        let mut prefix = raw.clone();
+        prefix[n - 97] = 0x02;
+        assert_eq!(
+            kem::PublicKey::from_raw(suite, &prefix),
+            Err(Error::InvalidKey),
+            "{suite}"
+        );
+
+        // A ciphertext whose P-384 share is not on the curve fails decapsulation.
+        let sk = kem_key(suite);
+        let (ct, _) = sk.public_key().encapsulate(&mut rng()).unwrap();
+        let mut c = ct.as_raw().to_vec();
+        let m = c.len();
+        c[m - 1] ^= 1;
+        let bad = kem::Ciphertext::from_raw(suite, &c).unwrap();
+        assert_eq!(sk.decapsulate(&bad), Err(Error::Decrypt), "{suite}");
+        c[m - 97..].fill(0);
+        let bad = kem::Ciphertext::from_raw(suite, &c).unwrap();
+        assert_eq!(sk.decapsulate(&bad), Err(Error::Decrypt), "{suite}");
+
+        // A zero P-384 scalar is not a valid secret key.
+        let mut skr = sk.as_raw().to_vec();
+        skr[kem::MLKEM_SEED_LEN..kem::MLKEM_SEED_LEN + 48].fill(0);
+        if suite == Suite::Max {
+            assert_eq!(kem::SecretKey::from_raw(suite, &skr).unwrap_err(), Error::InvalidKey);
+        }
+    }
+}
+
+/// Field offsets of the components of a raw signature: `[(start, end)]`, PQ first.
+fn sig_fields(suite: Suite) -> Vec<(usize, usize)> {
+    let lens: &[usize] = match suite {
+        Suite::XWing => &[3309, 64],
+        Suite::Max => &[4627, 96],
+        Suite::Paranoid => &[4627, 29792, 96],
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    for l in lens {
+        out.push((at, at + l));
+        at += l;
+    }
+    out
+}
+
+#[test]
+fn each_signature_component_is_required() {
+    for suite in Suite::ALL {
+        let sk = sign_key(suite);
+        let pk = sk.public_key();
+        let good = sk.sign(b"msg", &mut rng()).unwrap();
+        let other = sk.sign(b"other message", &mut rng()).unwrap();
+        pk.verify(b"msg", &good).unwrap();
+        let fields = sig_fields(suite);
+        for (k, &(a, b)) in fields.iter().enumerate() {
+            // Corrupt only component k; every other component stays valid.
+            for pos in [a, usize::midpoint(a, b), b - 1] {
+                let mut raw = good.as_raw().to_vec();
+                raw[pos] ^= 1;
+                let sig = sign::Signature::from_raw(suite, &raw).unwrap();
+                assert_eq!(
+                    pk.verify(b"msg", &sig),
+                    Err(Error::BadSignature),
+                    "{suite} component {k} @ {pos}"
+                );
+            }
+            // Splice in component k from a valid signature over another message.
+            let mut raw = good.as_raw().to_vec();
+            raw[a..b].copy_from_slice(&other.as_raw()[a..b]);
+            let sig = sign::Signature::from_raw(suite, &raw).unwrap();
+            assert_eq!(pk.verify(b"msg", &sig), Err(Error::BadSignature), "{suite} spliced {k}");
+        }
+        // Zeroed components.
+        for &(a, b) in &fields {
+            let mut raw = good.as_raw().to_vec();
+            raw[a..b].fill(0);
+            let sig = sign::Signature::from_raw(suite, &raw).unwrap();
+            assert_eq!(pk.verify(b"msg", &sig), Err(Error::BadSignature), "{suite} zeroed");
+        }
+    }
+}
+
+#[test]
+fn signature_header_flips_and_wrong_keys() {
+    for suite in Suite::ALL {
+        let sk = sign_key(suite);
+        let sig = sk.sign(b"msg", &mut rng()).unwrap().to_bytes();
+        for i in 0..HEADER_LEN {
+            let mut t = sig.clone();
+            t[i] ^= 1;
+            assert!(
+                sign::Signature::from_bytes(&t).map_or(true, |s| sk.public_key().verify(b"msg", &s).is_err()),
+                "{suite}: header flip at {i}"
+            );
+        }
+        let other = sign::SecretKey::generate(suite, &mut rng()).unwrap();
+        let s = sign::Signature::from_bytes(&sig).unwrap();
+        assert_eq!(other.public_key().verify(b"msg", &s), Err(Error::BadSignature));
+        for s2 in Suite::ALL.into_iter().filter(|x| *x != suite) {
+            assert!(matches!(
+                sign_key(s2).public_key().verify(b"msg", &s),
+                Err(Error::SuiteMismatch { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn degenerate_classical_sign_keys() {
+    // Small-order Ed25519 public keys: the identity (y = 1) and the point of order 2 (y = -1).
+    let mut raw = sign_key(Suite::XWing).public_key().as_raw().to_vec();
+    let n = raw.len();
+    raw[n - 32..].fill(0);
+    raw[n - 32] = 1;
+    assert_eq!(sign::PublicKey::from_raw(Suite::XWing, &raw), Err(Error::InvalidKey));
+    raw[n - 32..].fill(0xff);
+    raw[n - 32] = 0xec;
+    raw[n - 1] = 0x7f;
+    assert_eq!(sign::PublicKey::from_raw(Suite::XWing, &raw), Err(Error::InvalidKey));
+    for suite in [Suite::Max, Suite::Paranoid] {
+        let mut raw = sign_key(suite).public_key().as_raw().to_vec();
+        let n = raw.len();
+        raw[n - 1] ^= 1;
+        assert_eq!(
+            sign::PublicKey::from_raw(suite, &raw),
+            Err(Error::InvalidKey),
+            "{suite}"
+        );
+        raw[n - 97..].fill(0);
+        assert_eq!(
+            sign::PublicKey::from_raw(suite, &raw),
+            Err(Error::InvalidKey),
+            "{suite}"
+        );
+    }
+}

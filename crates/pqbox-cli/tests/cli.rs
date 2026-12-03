@@ -1,0 +1,243 @@
+//! End-to-end tests of the `pqbox` binary.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pqbox")
+}
+
+/// A fresh, empty directory under the system temp dir, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pqbox-cli-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(bin())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn ok(args: &[&str], stdin: &[u8]) -> Vec<u8> {
+    let out = run(args, stdin);
+    assert!(
+        out.status.success(),
+        "pqbox {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn seal_open_round_trip(suite: &str, raw: bool) {
+    let dir = TempDir::new();
+    let prefix = dir.path("k");
+    let mut args = vec!["keygen", "kem", "--suite", suite, "-o", s(&prefix)];
+    if raw {
+        args.push("--raw");
+    }
+    ok(&args, b"");
+    let msg = b"attack at dawn\x00\xff";
+    let pub_path = dir.path("k.pub");
+    let mut args = vec!["seal", "--to", s(&pub_path)];
+    if raw {
+        args.push("--raw");
+    }
+    let sealed = ok(&args, msg);
+    if raw {
+        assert!(sealed.starts_with(b"PQB"));
+    } else {
+        assert!(sealed.ends_with(b"\n"));
+    }
+    let sec_path = dir.path("k.sec");
+    let opened = ok(&["open", "--key", s(&sec_path)], &sealed);
+    assert_eq!(opened, msg);
+}
+
+#[test]
+fn seal_open_xwing_base64() {
+    seal_open_round_trip("xwing", false);
+}
+
+#[test]
+fn seal_open_max_base64() {
+    seal_open_round_trip("pqbox-max", false);
+}
+
+#[test]
+fn seal_open_max_raw() {
+    seal_open_round_trip("max", true);
+}
+
+#[test]
+fn seal_open_paranoid_raw() {
+    seal_open_round_trip("paranoid", true);
+}
+
+#[test]
+fn files_and_mixed_encodings() {
+    let dir = TempDir::new();
+    // Base64 keys, raw sealed box written to a file, then read back from a file.
+    ok(&["keygen", "kem", "-o", s(&dir.path("k"))], b"");
+    let input = dir.path("msg");
+    fs::write(&input, b"hello file").unwrap();
+    let boxed = dir.path("msg.box");
+    ok(
+        &[
+            "seal",
+            "--to",
+            s(&dir.path("k.pub")),
+            "-i",
+            s(&input),
+            "-o",
+            s(&boxed),
+            "--raw",
+        ],
+        b"",
+    );
+    let out = dir.path("msg.out");
+    ok(
+        &["open", "--key", s(&dir.path("k.sec")), "-i", s(&boxed), "-o", s(&out)],
+        b"",
+    );
+    assert_eq!(fs::read(&out).unwrap(), b"hello file");
+    let info = String::from_utf8(ok(&["info", s(&boxed)], b"")).unwrap();
+    assert!(info.contains("sealed box") && info.contains("pqbox-max"), "{info}");
+}
+
+#[cfg(unix)]
+#[test]
+fn secret_key_is_private_and_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let prefix = dir.path("k");
+    ok(&["keygen", "sign", "-o", s(&prefix)], b"");
+    let mode = fs::metadata(dir.path("k.sec")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let again = run(&["keygen", "sign", "-o", s(&prefix)], b"");
+    assert_eq!(again.status.code(), Some(2));
+    ok(&["keygen", "sign", "-o", s(&prefix), "--force"], b"");
+}
+
+fn sign_verify(suite: &str) {
+    let dir = TempDir::new();
+    ok(&["keygen", "sign", "--suite", suite, "-o", s(&dir.path("s"))], b"");
+    let sig = ok(&["sign", "--key", s(&dir.path("s.sec"))], b"message");
+    let sig_path = dir.path("m.sig");
+    fs::write(&sig_path, &sig).unwrap();
+    let pk = dir.path("s.pub");
+    let good = run(&["verify", "--key", s(&pk), "--sig", s(&sig_path)], b"message");
+    assert_eq!(good.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&good.stderr).contains("OK"));
+    let bad = run(&["verify", "--key", s(&pk), "--sig", s(&sig_path)], b"messagE");
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("BAD signature"));
+
+    // A raw signature with one flipped bit in the signature body is rejected too.
+    let raw_sig_path = dir.path("m.rawsig");
+    let raw_sig = ok(&["sign", "--key", s(&dir.path("s.sec")), "--raw"], b"message");
+    let mut tampered = raw_sig.clone();
+    let i = tampered.len() - 1;
+    tampered[i] ^= 1;
+    fs::write(&raw_sig_path, &raw_sig).unwrap();
+    assert_eq!(
+        run(&["verify", "--key", s(&pk), "--sig", s(&raw_sig_path)], b"message")
+            .status
+            .code(),
+        Some(0)
+    );
+    fs::write(&raw_sig_path, &tampered).unwrap();
+    assert_eq!(
+        run(&["verify", "--key", s(&pk), "--sig", s(&raw_sig_path)], b"message")
+            .status
+            .code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn sign_verify_xwing() {
+    sign_verify("xwing");
+}
+
+#[test]
+fn sign_verify_max() {
+    sign_verify("pqbox-max");
+}
+
+#[test]
+fn hash_known_answers() {
+    let out = ok(&["hash"], b"abc");
+    assert_eq!(
+        out,
+        b"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+    );
+    let out = ok(&["hash", "--alg", "sha3-256"], b"abc");
+    assert_eq!(
+        out,
+        b"3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532\n"
+    );
+    let out = ok(&["hash", "--alg", "blake3"], b"");
+    assert_eq!(
+        out,
+        b"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\n"
+    );
+    assert_eq!(run(&["hash", "--alg", "md5"], b"").status.code(), Some(2));
+}
+
+#[test]
+fn wrong_suite_and_wrong_kind_fail_with_exit_2() {
+    let dir = TempDir::new();
+    ok(&["keygen", "kem", "--suite", "xwing", "-o", s(&dir.path("x"))], b"");
+    ok(&["keygen", "kem", "--suite", "pqbox-max", "-o", s(&dir.path("m"))], b"");
+    ok(&["keygen", "sign", "-o", s(&dir.path("s"))], b"");
+    let sealed = ok(&["seal", "--to", s(&dir.path("x.pub"))], b"hi");
+    // Sealed to an xwing key, opened with a pqbox-max key.
+    let out = run(&["open", "--key", s(&dir.path("m.sec"))], &sealed);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("error: suite mismatch"));
+    // A signing key used to seal.
+    let out = run(&["seal", "--to", s(&dir.path("s.pub"))], b"hi");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("wrong pqbox object type"));
+    // Garbage input.
+    let out = run(&["open", "--key", s(&dir.path("m.sec"))], b"not base64 !!");
+    assert_eq!(out.status.code(), Some(2));
+    // Unknown suite name.
+    let out = run(&["keygen", "kem", "--suite", "rsa", "-o", s(&dir.path("r"))], b"");
+    assert_eq!(out.status.code(), Some(2));
+}

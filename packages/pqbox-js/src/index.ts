@@ -1,0 +1,227 @@
+/**
+ * pqbox: a post-quantum crypto toolkit compiled from Rust to WebAssembly.
+ *
+ * Every function is synchronous: the WebAssembly module is embedded and instantiated when this
+ * module is imported. Binary values are `Uint8Array`s; serialized keys, ciphertexts, signatures
+ * and sealed boxes carry pqbox's versioned `PQB` header and are interchangeable with the Rust
+ * crate, the Python package and the CLI.
+ *
+ * Secrets handed to or returned by JavaScript live in the JavaScript heap, which cannot be wiped
+ * reliably; see THREAT_MODEL.md.
+ */
+import * as wasm from "./generated/pqbox_wasm.js";
+import wasmBase64 from "./generated/wasm-bytes.js";
+
+function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+wasm.initSync({ module: decodeBase64(wasmBase64) });
+
+/** Every suite, by name. */
+export const SUITES = ["xwing", "pqbox-max", "pqbox-paranoid"] as const;
+/** A cipher suite name. `xwing` is for compatibility only; `pqbox-max` is the default. */
+export type Suite = (typeof SUITES)[number];
+/** The default suite: ML-KEM-1024 + ECDH P-384, ML-DSA-87 + ECDSA P-384. */
+export const DEFAULT_SUITE: Suite = "pqbox-max";
+
+/** AEAD algorithm names. */
+export type AeadAlgorithm = "xchacha20poly1305" | "aes256gcm";
+/** Hash algorithm names. */
+export type HashAlgorithm = "sha256" | "sha3-256" | "blake3";
+
+/** Machine-readable error codes (the Rust `Error::code()` values). */
+export type ErrorCode =
+  | "BadMagic"
+  | "UnsupportedVersion"
+  | "UnknownKind"
+  | "UnknownSuite"
+  | "SuiteMismatch"
+  | "WrongKind"
+  | "InvalidLength"
+  | "InvalidKey"
+  | "Decrypt"
+  | "BadSignature"
+  | "InvalidParams"
+  | "InvalidPasswordHash"
+  | "PasswordMismatch"
+  | "Internal";
+
+/** Every error raised by pqbox. `code` is stable; `message` is for humans. */
+export class PqboxError extends Error {
+  readonly code: ErrorCode;
+
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.name = "PqboxError";
+    this.code = code;
+  }
+}
+
+function call<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const sep = msg.indexOf(": ");
+    const code = (sep > 0 ? msg.slice(0, sep) : "Internal") as ErrorCode;
+    throw new PqboxError(code, sep > 0 ? msg.slice(sep + 2) : msg);
+  }
+}
+
+const utf8 = new TextEncoder();
+const bytes = (v: string | Uint8Array): Uint8Array => (typeof v === "string" ? utf8.encode(v) : v);
+
+/** A key pair: both halves serialized with the `PQB` header. */
+export interface KeyPair {
+  publicKey: Uint8Array;
+  secretKey: Uint8Array;
+}
+
+/** The result of a KEM encapsulation. */
+export interface Encapsulation {
+  ciphertext: Uint8Array;
+  sharedSecret: Uint8Array;
+}
+
+/** The library version. */
+export function version(): string {
+  return wasm.version();
+}
+
+/** Generates a KEM key pair (`pqbox-paranoid` takes seconds: Classic McEliece key generation). */
+export function kemKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
+  return call(() => wasm.kemKeygen(suite) as KeyPair);
+}
+
+/** Encapsulates a fresh 32-byte shared secret to a KEM public key. */
+export function kemEncapsulate(publicKey: Uint8Array): Encapsulation {
+  return call(() => wasm.kemEncapsulate(publicKey) as Encapsulation);
+}
+
+/** Recovers the shared secret from a KEM ciphertext. */
+export function kemDecapsulate(secretKey: Uint8Array, ciphertext: Uint8Array): Uint8Array {
+  return call(() => wasm.kemDecapsulate(secretKey, ciphertext));
+}
+
+/** Generates a composite signing key pair. */
+export function signKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
+  return call(() => wasm.signKeygen(suite) as KeyPair);
+}
+
+/** Signs a message with every component of the key's suite. */
+export function sign(secretKey: Uint8Array, message: Uint8Array): Uint8Array {
+  return call(() => wasm.sign(secretKey, message));
+}
+
+/**
+ * Verifies a composite signature. Returns `false` when any component fails; throws
+ * `PqboxError` for malformed input or a suite mismatch.
+ */
+export function verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
+  return call(() => wasm.verify(publicKey, message, signature));
+}
+
+/** Seals a message to a KEM public key (anonymous sender). */
+export function seal(publicKey: Uint8Array, plaintext: Uint8Array): Uint8Array {
+  return call(() => wasm.seal(publicKey, plaintext));
+}
+
+/** Opens a sealed box with the recipient's KEM secret key. */
+export function open(secretKey: Uint8Array, sealed: Uint8Array): Uint8Array {
+  return call(() => wasm.open(secretKey, sealed));
+}
+
+/** A fresh random 32-byte AEAD key. */
+export function generateKey(): Uint8Array {
+  return wasm.generateKey();
+}
+
+/** Options of {@link encrypt}. */
+export interface EncryptOptions {
+  aad?: Uint8Array;
+  algorithm?: AeadAlgorithm;
+}
+
+/** Authenticated encryption with a random nonce (XChaCha20-Poly1305 by default). */
+export function encrypt(key: Uint8Array, plaintext: Uint8Array, options: EncryptOptions = {}): Uint8Array {
+  return call(() =>
+    wasm.encrypt(key, plaintext, options.aad ?? new Uint8Array(), options.algorithm ?? "xchacha20poly1305"),
+  );
+}
+
+/** Options of {@link decrypt}. */
+export interface DecryptOptions {
+  aad?: Uint8Array;
+}
+
+/** Decrypts the output of {@link encrypt}; the algorithm is read from the header. */
+export function decrypt(key: Uint8Array, data: Uint8Array, options: DecryptOptions = {}): Uint8Array {
+  return call(() => wasm.decrypt(key, data, options.aad ?? new Uint8Array()));
+}
+
+/** Options of {@link hkdfSha256}. */
+export interface HkdfOptions {
+  salt?: Uint8Array;
+  info?: Uint8Array;
+  /** Output length in bytes, 32 by default, at most 8160. */
+  length?: number;
+}
+
+/** HKDF-SHA-256 (RFC 5869). */
+export function hkdfSha256(ikm: Uint8Array, options: HkdfOptions = {}): Uint8Array {
+  return call(() =>
+    wasm.hkdfSha256(ikm, options.salt ?? new Uint8Array(), options.info ?? new Uint8Array(), options.length ?? 32),
+  );
+}
+
+/** HMAC-SHA-256. */
+export function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
+  return call(() => wasm.hmacSha256(key, message));
+}
+
+/** Checks an HMAC-SHA-256 tag in constant time. */
+export function hmacSha256Verify(key: Uint8Array, message: Uint8Array, tag: Uint8Array): boolean {
+  return wasm.hmacSha256Verify(key, message, tag);
+}
+
+/** SHA-256. */
+export function sha256(data: Uint8Array): Uint8Array {
+  return wasm.sha256(data);
+}
+
+/** SHA3-256. */
+export function sha3_256(data: Uint8Array): Uint8Array {
+  return wasm.sha3_256(data);
+}
+
+/** BLAKE3 (32-byte output). */
+export function blake3(data: Uint8Array): Uint8Array {
+  return wasm.blake3(data);
+}
+
+/** Hashes with a named algorithm (SHA-256 by default). */
+export function hash(data: Uint8Array, algorithm: HashAlgorithm = "sha256"): Uint8Array {
+  return call(() => wasm.hash(data, algorithm));
+}
+
+/** Argon2id costs. Defaults: 64 MiB, 3 passes, 1 lane. */
+export interface PasswordHashOptions {
+  /** Memory in KiB. */
+  mCost?: number;
+  tCost?: number;
+  pCost?: number;
+}
+
+/** Hashes a password with Argon2id; returns a PHC string. Strings are UTF-8 encoded. */
+export function passwordHash(password: string | Uint8Array, options: PasswordHashOptions = {}): string {
+  return call(() => wasm.passwordHash(bytes(password), options.mCost ?? 65536, options.tCost ?? 3, options.pCost ?? 1));
+}
+
+/** Checks a password against a PHC string: `false` on mismatch, throws for an invalid string. */
+export function passwordVerify(password: string | Uint8Array, phc: string): boolean {
+  return call(() => wasm.passwordVerify(bytes(password), phc));
+}

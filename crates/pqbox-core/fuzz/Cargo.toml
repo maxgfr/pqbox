@@ -1,0 +1,70 @@
+[package]
+name = "pqbox-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+pqbox = { path = ".." }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "parsers"
+path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open"
+path = "fuzz_targets/open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aead_decrypt"
+path = "fuzz_targets/aead_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify"
+path = "fuzz_targets/verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_seal"
+path = "fuzz_targets/roundtrip_seal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_aead"
+path = "fuzz_targets/roundtrip_aead.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_sign"
+path = "fuzz_targets/roundtrip_sign.rs"
+test = false
+doc = false
+bench = false

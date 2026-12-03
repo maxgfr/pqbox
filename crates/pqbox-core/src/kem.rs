@@ -1,0 +1,729 @@
+//! Hybrid key encapsulation, one construction per [`Suite`].
+//!
+//! | Suite | Components | Combiner |
+//! |---|---|---|
+//! | `xwing` (compat) | X-Wing: ML-KEM-768 + X25519 (`x-wing` crate) | X-Wing's own (IETF draft) |
+//! | `pqbox-max` (default) | ML-KEM-1024 (`ml-kem`) + ECDH P-384 (`p384`) | `SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")` |
+//! | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 (`classic-mceliece-rust`) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_mceliece ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ SHA3-256(ct_mlkem) ‖ SHA3-256(ct_mceliece) ‖ "pqbox/v1/kem-paranoid")` |
+//!
+//! The `pqbox-max` and `pqbox-paranoid` combiners are modeled on X-Wing but are not
+//! IETF-standardized. No post-quantum algorithm is implemented here: only the combiners.
+//!
+//! Wire format (version 1), after the six-byte header (`kind`, `suite`):
+//!
+//! | Suite | Public key | Secret key | Ciphertext |
+//! |---|---|---|---|
+//! | `xwing` | X-Wing key (1216) | X-Wing seed (32) | X-Wing ciphertext (1120) |
+//! | `pqbox-max` | ML-KEM-1024 ek (1568) ‖ P-384 point (97, uncompressed SEC1) | ML-KEM seed d‖z (64) ‖ P-384 scalar (48) | ML-KEM ct (1568) ‖ P-384 ephemeral point (97) |
+//! | `pqbox-paranoid` | ML-KEM ek (1568) ‖ McEliece pk (1357824) ‖ P-384 point (97) | ML-KEM seed (64) ‖ McEliece sk (14120) ‖ P-384 scalar (48) ‖ McEliece pk (1357824) | ML-KEM ct (1568) ‖ McEliece ct (208) ‖ P-384 point (97) |
+//!
+//! The paranoid secret key embeds the McEliece public key, which cannot be cheaply recomputed
+//! from the McEliece secret key.
+
+use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem1024};
+use p384::elliptic_curve::Generate;
+use p384::elliptic_curve::sec1::ToSec1Point;
+use sha3::{Digest, Sha3_256};
+use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, TryDecapsulate};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
+
+use crate::format::{self, Kind, VERSION_1, fields};
+use crate::{Error, Result, Rng, Suite};
+
+/// Shared secret length (all suites).
+pub const SHARED_SECRET_LEN: usize = 32;
+/// ML-KEM-1024 encapsulation key length.
+pub const MLKEM1024_EK_LEN: usize = 1568;
+/// ML-KEM-1024 ciphertext length.
+pub const MLKEM1024_CT_LEN: usize = 1568;
+/// ML-KEM seed (d ‖ z) length.
+pub const MLKEM_SEED_LEN: usize = 64;
+/// Uncompressed SEC1 P-384 point length.
+pub const P384_POINT_LEN: usize = 97;
+/// P-384 scalar length.
+pub const P384_SCALAR_LEN: usize = 48;
+/// Classic McEliece 8192128 public key length.
+pub const MCELIECE_PK_LEN: usize = classic_mceliece_rust::CRYPTO_PUBLICKEYBYTES;
+/// Classic McEliece 8192128 secret key length.
+pub const MCELIECE_SK_LEN: usize = classic_mceliece_rust::CRYPTO_SECRETKEYBYTES;
+/// Classic McEliece 8192128 ciphertext length.
+pub const MCELIECE_CT_LEN: usize = classic_mceliece_rust::CRYPTO_CIPHERTEXTBYTES;
+/// Combiner label of `pqbox-max`.
+pub const LABEL_MAX: &[u8] = b"pqbox/v1/kem-max";
+/// Combiner label of `pqbox-paranoid`.
+pub const LABEL_PARANOID: &[u8] = b"pqbox/v1/kem-paranoid";
+
+/// Raw public key length for a suite.
+#[must_use]
+pub fn public_key_len(suite: Suite) -> usize {
+    match suite {
+        Suite::XWing => x_wing::ENCAPSULATION_KEY_SIZE,
+        Suite::Max => MLKEM1024_EK_LEN + P384_POINT_LEN,
+        Suite::Paranoid => MLKEM1024_EK_LEN + MCELIECE_PK_LEN + P384_POINT_LEN,
+    }
+}
+
+/// Raw secret key length for a suite.
+#[must_use]
+pub fn secret_key_len(suite: Suite) -> usize {
+    match suite {
+        Suite::XWing => x_wing::DECAPSULATION_KEY_SIZE,
+        Suite::Max => MLKEM_SEED_LEN + P384_SCALAR_LEN,
+        Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN,
+    }
+}
+
+/// Raw ciphertext length for a suite.
+#[must_use]
+pub fn ciphertext_len(suite: Suite) -> usize {
+    match suite {
+        Suite::XWing => x_wing::CIPHERTEXT_SIZE,
+        Suite::Max => MLKEM1024_CT_LEN + P384_POINT_LEN,
+        Suite::Paranoid => MLKEM1024_CT_LEN + MCELIECE_CT_LEN + P384_POINT_LEN,
+    }
+}
+
+/// A 32-byte shared secret. Zeroized on drop; compared in constant time.
+#[derive(Clone)]
+pub struct SharedSecret(Zeroizing<[u8; SHARED_SECRET_LEN]>);
+
+impl ZeroizeOnDrop for SharedSecret {}
+
+impl SharedSecret {
+    /// The secret bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; SHARED_SECRET_LEN] {
+        &self.0
+    }
+}
+
+impl PartialEq for SharedSecret {
+    fn eq(&self, other: &Self) -> bool {
+        crate::ct_eq(&*self.0, &*other.0)
+    }
+}
+impl Eq for SharedSecret {}
+
+impl core::fmt::Debug for SharedSecret {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SharedSecret(<redacted>)")
+    }
+}
+
+type MlEk = ml_kem::EncapsulationKey<MlKem1024>;
+type MlDk = ml_kem::DecapsulationKey<MlKem1024>;
+
+#[derive(Clone)]
+enum PkInner {
+    XWing(Box<x_wing::EncapsulationKey>),
+    Max {
+        ml: Box<MlEk>,
+        ec: p384::PublicKey,
+    },
+    Paranoid {
+        ml: Box<MlEk>,
+        mce: Box<[u8; MCELIECE_PK_LEN]>,
+        ec: p384::PublicKey,
+    },
+}
+
+/// A KEM public (encapsulation) key.
+#[derive(Clone)]
+pub struct PublicKey {
+    suite: Suite,
+    inner: PkInner,
+    raw: Vec<u8>,
+}
+
+impl PartialEq for PublicKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.suite == other.suite && self.raw == other.raw
+    }
+}
+impl Eq for PublicKey {}
+
+impl core::fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "kem::PublicKey({}, {} bytes)", self.suite, self.raw.len())
+    }
+}
+
+fn mlkem_ek(raw: &[u8]) -> Result<Box<MlEk>> {
+    let key = ml_kem::Key::<MlEk>::try_from(raw).map_err(|_| Error::InvalidLength("ML-KEM-1024 public key"))?;
+    MlEk::new(&key).map(Box::new).map_err(|_| Error::InvalidKey)
+}
+
+/// Parses an uncompressed SEC1 P-384 point: on the curve, not the identity.
+pub(crate) fn p384_point(raw: &[u8]) -> Result<p384::PublicKey> {
+    if raw.len() != P384_POINT_LEN || raw.first() != Some(&0x04) {
+        return Err(Error::InvalidKey);
+    }
+    p384::PublicKey::from_sec1_bytes(raw).map_err(|_| Error::InvalidKey)
+}
+
+fn p384_encode(pk: &p384::PublicKey) -> Vec<u8> {
+    pk.to_sec1_point(false).as_bytes().to_vec()
+}
+
+fn boxed_array<const N: usize>(raw: &[u8], what: &'static str) -> Result<Box<[u8; N]>> {
+    raw.to_vec()
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| Error::InvalidLength(what))
+}
+
+impl PublicKey {
+    /// Parses a raw public key of `suite` (no header).
+    ///
+    /// # Errors
+    /// [`Error::InvalidLength`] or [`Error::InvalidKey`] (including low-order X25519 points and
+    /// P-384 points off the curve).
+    pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
+        let inner = match suite {
+            Suite::XWing => {
+                let [_, x] = fields(raw, [x_wing::ENCAPSULATION_KEY_SIZE - 32, 32], "KEM public key")?;
+                let x: [u8; 32] = x.try_into().map_err(|_| Error::InvalidLength("KEM public key"))?;
+                crate::hazmat::x25519_check_public(&x)?;
+                PkInner::XWing(Box::new(
+                    x_wing::EncapsulationKey::try_from(raw).map_err(|_| Error::InvalidKey)?,
+                ))
+            }
+            Suite::Max => {
+                let [ml, ec] = fields(raw, [MLKEM1024_EK_LEN, P384_POINT_LEN], "KEM public key")?;
+                PkInner::Max {
+                    ml: mlkem_ek(ml)?,
+                    ec: p384_point(ec)?,
+                }
+            }
+            Suite::Paranoid => {
+                let [ml, mce, ec] = fields(
+                    raw,
+                    [MLKEM1024_EK_LEN, MCELIECE_PK_LEN, P384_POINT_LEN],
+                    "KEM public key",
+                )?;
+                PkInner::Paranoid {
+                    ml: mlkem_ek(ml)?,
+                    mce: boxed_array(mce, "KEM public key")?,
+                    ec: p384_point(ec)?,
+                }
+            }
+        };
+        Ok(Self {
+            suite,
+            inner,
+            raw: raw.to_vec(),
+        })
+    }
+
+    /// The suite.
+    #[must_use]
+    pub fn suite(&self) -> Suite {
+        self.suite
+    }
+
+    /// The raw key (no header).
+    #[must_use]
+    pub fn as_raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    /// SHA3-256 of the serialized key.
+    #[must_use]
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let header = format::Header::current(Kind::KemPublicKey, self.suite.id()).to_bytes();
+        Sha3_256::new()
+            .chain_update(header)
+            .chain_update(&self.raw)
+            .finalize()
+            .into()
+    }
+
+    /// Serializes with the `PQB` header.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        format::encode(Kind::KemPublicKey, self.suite.id(), &[&self.raw])
+    }
+
+    /// Parses a serialized public key.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        match format::expect(data, Kind::KemPublicKey)? {
+            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, _) => Err(Error::UnsupportedVersion(h.version)),
+        }
+    }
+
+    /// Encapsulates a fresh shared secret to this key.
+    ///
+    /// # Errors
+    /// [`Error::InvalidKey`] if a classical share is degenerate (not reachable with a key that
+    /// passed parsing).
+    pub fn encapsulate<R: Rng + ?Sized>(&self, rng: &mut R) -> Result<(Ciphertext, SharedSecret)> {
+        match &self.inner {
+            PkInner::XWing(ek) => {
+                let (ct, ss) = x_wing::Encapsulate::encapsulate_with_rng(&**ek, rng);
+                let ss: [u8; 32] = ss.into();
+                Ok((
+                    Ciphertext {
+                        suite: self.suite,
+                        raw: ct.to_vec(),
+                    },
+                    SharedSecret(Zeroizing::new(ss)),
+                ))
+            }
+            PkInner::Max { ml, ec } => {
+                let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
+                let ss_m = Zeroizing::new(<[u8; 32]>::from(ss_m));
+                let (ct_x, ss_x) = p384_encapsulate(ec, rng);
+                let pk_x = p384_encode(ec);
+                let ss = combine_max(&ss_m, &ss_x, &ct_x, &pk_x);
+                Ok((
+                    Ciphertext {
+                        suite: self.suite,
+                        raw: [ct_m.as_slice(), &ct_x].concat(),
+                    },
+                    ss,
+                ))
+            }
+            PkInner::Paranoid { ml, mce, ec } => {
+                let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
+                let ss_m = Zeroizing::new(<[u8; 32]>::from(ss_m));
+                let mce_pk = classic_mceliece_rust::PublicKey::from(mce.clone());
+                let (ct_c, ss_c) = classic_mceliece_rust::encapsulate_boxed(&mce_pk, &mut Rng06(rng));
+                let (ct_x, ss_x) = p384_encapsulate(ec, rng);
+                let pk_x = p384_encode(ec);
+                let ss = combine_paranoid(
+                    &ss_m,
+                    ss_c.as_array(),
+                    &ss_x,
+                    &ct_x,
+                    &pk_x,
+                    ct_m.as_slice(),
+                    ct_c.as_array(),
+                );
+                Ok((
+                    Ciphertext {
+                        suite: self.suite,
+                        raw: [ct_m.as_slice(), ct_c.as_array(), &ct_x].concat(),
+                    },
+                    ss,
+                ))
+            }
+        }
+    }
+}
+
+fn p384_encapsulate<R: Rng + ?Sized>(pk: &p384::PublicKey, rng: &mut R) -> (Vec<u8>, Zeroizing<[u8; 48]>) {
+    let esk = <p384::ecdh::EphemeralSecret as Generate>::generate_from_rng(rng);
+    let ct = p384_encode(&esk.public_key());
+    let ss = esk.diffie_hellman(pk);
+    let mut out = Zeroizing::new([0u8; 48]);
+    out.copy_from_slice(ss.raw_secret_bytes());
+    (ct, out)
+}
+
+fn combine_max(ss_m: &[u8; 32], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> SharedSecret {
+    let ss: [u8; 32] = Sha3_256::new()
+        .chain_update(ss_m)
+        .chain_update(ss_x)
+        .chain_update(ct_x)
+        .chain_update(pk_x)
+        .chain_update(LABEL_MAX)
+        .finalize()
+        .into();
+    SharedSecret(Zeroizing::new(ss))
+}
+
+fn combine_paranoid(
+    ss_m: &[u8; 32],
+    ss_c: &[u8],
+    ss_x: &[u8; 48],
+    ct_x: &[u8],
+    pk_x: &[u8],
+    ct_m: &[u8],
+    ct_c: &[u8],
+) -> SharedSecret {
+    let ss: [u8; 32] = Sha3_256::new()
+        .chain_update(ss_m)
+        .chain_update(ss_c)
+        .chain_update(ss_x)
+        .chain_update(ct_x)
+        .chain_update(pk_x)
+        .chain_update(Sha3_256::digest(ct_m))
+        .chain_update(Sha3_256::digest(ct_c))
+        .chain_update(LABEL_PARANOID)
+        .finalize()
+        .into();
+    SharedSecret(Zeroizing::new(ss))
+}
+
+/// A KEM ciphertext.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ciphertext {
+    suite: Suite,
+    raw: Vec<u8>,
+}
+
+impl core::fmt::Debug for Ciphertext {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "kem::Ciphertext({}, {} bytes)", self.suite, self.raw.len())
+    }
+}
+
+impl Ciphertext {
+    /// Wraps a raw ciphertext of `suite`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidLength`].
+    pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
+        if raw.len() != ciphertext_len(suite) {
+            return Err(Error::InvalidLength("KEM ciphertext"));
+        }
+        Ok(Self {
+            suite,
+            raw: raw.to_vec(),
+        })
+    }
+
+    /// The suite.
+    #[must_use]
+    pub fn suite(&self) -> Suite {
+        self.suite
+    }
+
+    /// The raw ciphertext.
+    #[must_use]
+    pub fn as_raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    /// Serializes with the `PQB` header.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        format::encode(Kind::KemCiphertext, self.suite.id(), &[&self.raw])
+    }
+
+    /// Parses a serialized ciphertext.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`] or [`Error::InvalidLength`].
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        match format::expect(data, Kind::KemCiphertext)? {
+            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, _) => Err(Error::UnsupportedVersion(h.version)),
+        }
+    }
+}
+
+enum SkInner {
+    XWing(Box<DecapsulationKeyRejectNonContrib>),
+    Max {
+        ml: Box<MlDk>,
+        ec: p384::SecretKey,
+    },
+    Paranoid {
+        ml: Box<MlDk>,
+        mce: classic_mceliece_rust::SecretKey<'static>,
+        ec: p384::SecretKey,
+    },
+}
+
+/// A KEM secret (decapsulation) key.
+///
+/// Every component key zeroizes itself on drop, and so does the serialized form kept here.
+pub struct SecretKey {
+    inner: SkInner,
+    secret: Zeroizing<Vec<u8>>,
+    public: PublicKey,
+}
+
+impl ZeroizeOnDrop for SecretKey {}
+
+impl core::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "kem::SecretKey({}, <redacted>)", self.public.suite)
+    }
+}
+
+/// Adapts this crate's `rand_core` 0.10 RNG to the `rand_core` 0.6 traits that
+/// `classic-mceliece-rust` expects. No randomness is transformed.
+struct Rng06<'a, R: ?Sized>(&'a mut R);
+
+impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
+    fn next_u32(&mut self) -> u32 {
+        rand_core::Rng::next_u32(self.0)
+    }
+    fn next_u64(&mut self) -> u64 {
+        rand_core::Rng::next_u64(self.0)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        rand_core::Rng::fill_bytes(self.0, dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> core::result::Result<(), rand_core_06::Error> {
+        rand_core::Rng::fill_bytes(self.0, dest);
+        Ok(())
+    }
+}
+impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
+
+fn mlkem_dk(seed: &[u8]) -> Result<Box<MlDk>> {
+    let seed = ml_kem::Seed::try_from(seed).map_err(|_| Error::InvalidLength("KEM secret key"))?;
+    Ok(Box::new(MlDk::from_seed(seed)))
+}
+
+fn mlkem_ek_bytes(dk: &MlDk) -> Vec<u8> {
+    dk.encapsulation_key().to_bytes().to_vec()
+}
+
+fn p384_secret(raw: &[u8]) -> Result<p384::SecretKey> {
+    p384::SecretKey::from_slice(raw).map_err(|_| Error::InvalidKey)
+}
+
+impl SecretKey {
+    /// Generates a fresh key of `suite`.
+    ///
+    /// `pqbox-paranoid` key generation runs Classic McEliece key generation, which takes
+    /// hundreds of milliseconds and allocates a 1.3 MB public key.
+    ///
+    /// # Errors
+    /// Never in practice; kept fallible so that every suite shares one signature.
+    pub fn generate<R: Rng + ?Sized>(suite: Suite, rng: &mut R) -> Result<Self> {
+        match suite {
+            Suite::XWing => {
+                let seed = Zeroizing::new(crate::random::<32, R>(rng));
+                Self::from_raw(suite, &seed[..])
+            }
+            Suite::Max => {
+                let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
+                let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
+                let raw = Zeroizing::new([&seed[..], &ec.to_bytes()].concat());
+                Self::from_raw(suite, &raw)
+            }
+            Suite::Paranoid => {
+                let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
+                let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
+                let (mce_public, mce_secret) = classic_mceliece_rust::keypair_boxed(&mut Rng06(rng));
+                let raw =
+                    Zeroizing::new([&seed[..], mce_secret.as_array(), &ec.to_bytes(), mce_public.as_array()].concat());
+                Self::from_raw(suite, &raw)
+            }
+        }
+    }
+
+    /// Parses a raw secret key of `suite` (no header).
+    ///
+    /// # Errors
+    /// [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
+        let (inner, public_raw) = match suite {
+            Suite::XWing => {
+                let seed: Zeroizing<[u8; 32]> =
+                    Zeroizing::new(raw.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
+                let dk = DecapsulationKeyRejectNonContrib::from(*seed);
+                let pk = KeyExport::to_bytes(dk.encapsulation_key()).to_vec();
+                (SkInner::XWing(Box::new(dk)), pk)
+            }
+            Suite::Max => {
+                let [seed, ec] = fields(raw, [MLKEM_SEED_LEN, P384_SCALAR_LEN], "KEM secret key")?;
+                let ml = mlkem_dk(seed)?;
+                let ec = p384_secret(ec)?;
+                let pk = [mlkem_ek_bytes(&ml), p384_encode(&ec.public_key())].concat();
+                (SkInner::Max { ml, ec }, pk)
+            }
+            Suite::Paranoid => {
+                let [seed, mce_secret, ec, mce_public] = fields(
+                    raw,
+                    [MLKEM_SEED_LEN, MCELIECE_SK_LEN, P384_SCALAR_LEN, MCELIECE_PK_LEN],
+                    "KEM secret key",
+                )?;
+                let ml = mlkem_dk(seed)?;
+                let ec = p384_secret(ec)?;
+                let mce = classic_mceliece_rust::SecretKey::from(boxed_array::<MCELIECE_SK_LEN>(
+                    mce_secret,
+                    "KEM secret key",
+                )?);
+                let pk = [mlkem_ek_bytes(&ml), mce_public.to_vec(), p384_encode(&ec.public_key())].concat();
+                (SkInner::Paranoid { ml, mce, ec }, pk)
+            }
+        };
+        Ok(Self {
+            inner,
+            secret: Zeroizing::new(raw.to_vec()),
+            public: PublicKey::from_raw(suite, &public_raw)?,
+        })
+    }
+
+    /// The suite.
+    #[must_use]
+    pub fn suite(&self) -> Suite {
+        self.public.suite
+    }
+
+    /// The matching public key.
+    #[must_use]
+    pub fn public_key(&self) -> &PublicKey {
+        &self.public
+    }
+
+    /// The raw secret key (no header).
+    #[must_use]
+    pub fn as_raw(&self) -> &[u8] {
+        &self.secret
+    }
+
+    /// Serializes with the `PQB` header. The buffer is zeroized on drop.
+    #[must_use]
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(format::encode(Kind::KemSecretKey, self.suite().id(), &[&self.secret]))
+    }
+
+    /// Parses a serialized secret key.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        match format::expect(data, Kind::KemSecretKey)? {
+            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, _) => Err(Error::UnsupportedVersion(h.version)),
+        }
+    }
+
+    /// Recovers the shared secret from a ciphertext.
+    ///
+    /// A ciphertext made for another key of the same suite yields an unrelated secret rather
+    /// than an error (ML-KEM's implicit rejection); authenticate what you derive from it.
+    ///
+    /// # Errors
+    /// [`Error::SuiteMismatch`] for a ciphertext of another suite, [`Error::Decrypt`] for a
+    /// degenerate classical share (non-contributory X25519, invalid P-384 point).
+    pub fn decapsulate(&self, ct: &Ciphertext) -> Result<SharedSecret> {
+        if ct.suite != self.suite() {
+            return Err(Error::SuiteMismatch {
+                expected: self.suite().name(),
+                found: ct.suite.name(),
+            });
+        }
+        match &self.inner {
+            SkInner::XWing(dk) => {
+                let c = x_wing::Ciphertext::try_from(ct.raw.as_slice())
+                    .map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
+                let ss = dk.try_decapsulate(&c).map_err(|_| Error::Decrypt)?;
+                Ok(SharedSecret(Zeroizing::new(ss.into())))
+            }
+            SkInner::Max { ml, ec } => {
+                let [ct_m, ct_x] = fields(&ct.raw, [MLKEM1024_CT_LEN, P384_POINT_LEN], "KEM ciphertext")?;
+                let ss_m = mlkem_decapsulate(ml, ct_m)?;
+                let ss_x = p384_decapsulate(ec, ct_x)?;
+                let pk_x = p384_encode(&ec.public_key());
+                Ok(combine_max(&ss_m, &ss_x, ct_x, &pk_x))
+            }
+            SkInner::Paranoid { ml, mce, ec } => {
+                let [ct_m, ct_c, ct_x] = fields(
+                    &ct.raw,
+                    [MLKEM1024_CT_LEN, MCELIECE_CT_LEN, P384_POINT_LEN],
+                    "KEM ciphertext",
+                )?;
+                let ss_m = mlkem_decapsulate(ml, ct_m)?;
+                let ct_c_arr: [u8; MCELIECE_CT_LEN] =
+                    ct_c.try_into().map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
+                let ss_c = classic_mceliece_rust::decapsulate_boxed(&ct_c_arr.into(), mce);
+                let ss_x = p384_decapsulate(ec, ct_x)?;
+                let pk_x = p384_encode(&ec.public_key());
+                Ok(combine_paranoid(&ss_m, ss_c.as_array(), &ss_x, ct_x, &pk_x, ct_m, ct_c))
+            }
+        }
+    }
+}
+
+fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let ct = ml_kem::Ciphertext::<MlKem1024>::try_from(ct).map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
+    Ok(Zeroizing::new(dk.decapsulate(&ct).into()))
+}
+
+fn p384_decapsulate(sk: &p384::SecretKey, ct: &[u8]) -> Result<Zeroizing<[u8; 48]>> {
+    let point = p384_point(ct).map_err(|_| Error::Decrypt)?;
+    let ss = sk.diffie_hellman(&point);
+    let mut out = Zeroizing::new([0u8; 48]);
+    out.copy_from_slice(ss.raw_secret_bytes());
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::rng;
+
+    fn suites() -> [Suite; 3] {
+        Suite::ALL
+    }
+
+    #[test]
+    fn round_trip_every_suite() {
+        let mut rng = rng();
+        for suite in suites() {
+            let sk = SecretKey::generate(suite, &mut rng).unwrap();
+            assert_eq!(sk.as_raw().len(), secret_key_len(suite));
+            assert_eq!(sk.public_key().as_raw().len(), public_key_len(suite));
+            let (ct, ss) = sk.public_key().encapsulate(&mut rng).unwrap();
+            assert_eq!(ct.as_raw().len(), ciphertext_len(suite));
+            assert_eq!(sk.decapsulate(&ct).unwrap(), ss);
+            let sk2 = SecretKey::from_bytes(&sk.to_bytes()).unwrap();
+            assert_eq!(sk2.public_key(), sk.public_key());
+            let pk = PublicKey::from_bytes(&sk.public_key().to_bytes()).unwrap();
+            assert_eq!(&pk, sk.public_key());
+            assert_eq!(Ciphertext::from_bytes(&ct.to_bytes()).unwrap(), ct);
+        }
+    }
+
+    #[test]
+    fn wrong_key_gives_unrelated_secret() {
+        let mut rng = rng();
+        for suite in suites() {
+            let a = SecretKey::generate(suite, &mut rng).unwrap();
+            let b = SecretKey::generate(suite, &mut rng).unwrap();
+            let (ct, ss) = a.public_key().encapsulate(&mut rng).unwrap();
+            assert_ne!(b.decapsulate(&ct).unwrap(), ss);
+        }
+    }
+
+    #[test]
+    fn cross_suite_is_rejected() {
+        let mut rng = rng();
+        let x = SecretKey::generate(Suite::XWing, &mut rng).unwrap();
+        let m = SecretKey::generate(Suite::Max, &mut rng).unwrap();
+        let (ct, _) = x.public_key().encapsulate(&mut rng).unwrap();
+        assert!(matches!(m.decapsulate(&ct), Err(Error::SuiteMismatch { .. })));
+        // A serialized key relabeled with another suite fails to parse (lengths differ).
+        let mut relabeled = m.public_key().to_bytes();
+        relabeled[5] = Suite::XWing.id();
+        assert_eq!(
+            PublicKey::from_bytes(&relabeled),
+            Err(Error::InvalidLength("KEM public key"))
+        );
+    }
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let mut rng = rng();
+        let sk = SecretKey::generate(Suite::Max, &mut rng).unwrap();
+        let dbg = format!("{sk:?}");
+        assert!(dbg.contains("redacted"));
+        let hex = crate::test_util::to_hex(&sk.as_raw()[..8]);
+        assert!(!dbg.contains(&hex));
+        let (_, ss) = sk.public_key().encapsulate(&mut rng).unwrap();
+        assert_eq!(format!("{ss:?}"), "SharedSecret(<redacted>)");
+    }
+
+    #[test]
+    fn secret_types_zeroize_on_drop() {
+        fn assert_zod<T: ZeroizeOnDrop>() {}
+        assert_zod::<SecretKey>();
+        assert_zod::<SharedSecret>();
+        assert_zod::<MlDk>();
+        assert_zod::<p384::SecretKey>();
+        assert_zod::<x_wing::DecapsulationKey>();
+        assert_zod::<classic_mceliece_rust::SecretKey<'static>>();
+    }
+}

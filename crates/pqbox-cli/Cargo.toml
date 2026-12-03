@@ -1,0 +1,23 @@
+[package]
+name = "pqbox-cli"
+description = "Command-line interface of pqbox: post-quantum sealed boxes, signatures and hashing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["post-quantum", "crypto", "cli", "ml-kem", "ml-dsa"]
+categories = ["cryptography", "command-line-utilities"]
+
+[[bin]]
+name = "pqbox"
+path = "src/main.rs"
+
+[dependencies]
+pqbox = { path = "../pqbox-core", version = "=0.1.0" }
+clap = { version = "4.6.10", features = ["derive"] }
+base64ct = { version = "1.8.3", features = ["alloc"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+zeroize = "=1.9.1"

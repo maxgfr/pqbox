@@ -1,0 +1,112 @@
+"""Post-quantum crypto toolkit: hybrid KEMs, sealed boxes, composite signatures, AEAD, KDF,
+hashing and Argon2id, backed by a Rust core.
+
+Every function takes and returns ``bytes``. Serialized keys, ciphertexts, signatures and sealed
+boxes start with the ``PQB`` header (magic, format version, object type, suite id).
+"""
+
+from typing import Final, Literal, Tuple, Union
+
+__version__: Final[str]
+
+Suite = Literal["xwing", "pqbox-max", "pqbox-paranoid"]
+AeadAlgorithm = Literal["xchacha20poly1305", "aes256gcm"]
+HashAlgorithm = Literal["sha256", "sha3-256", "blake3"]
+
+SUITES: Final[Tuple[str, str, str]]
+"""All suite names: ``("xwing", "pqbox-max", "pqbox-paranoid")``."""
+
+DEFAULT_SUITE: Final[str]
+"""The default suite, ``"pqbox-max"``."""
+
+class PqboxError(ValueError):
+    """Raised by every pqbox operation that fails.
+
+    The message reads ``"<code>: <description>"``; ``code`` is a stable name such as
+    ``"Decrypt"``, ``"BadMagic"``, ``"UnsupportedVersion"`` or ``"SuiteMismatch"``.
+    """
+
+    code: str
+
+def kem_keygen(suite: Union[Suite, str] = "pqbox-max") -> Tuple[bytes, bytes]:
+    """Generate a KEM key pair. Returns ``(public_key, secret_key)``.
+
+    ``"pqbox-paranoid"`` key generation takes noticeably longer and yields a 1.3 MB public key.
+    """
+
+def kem_encapsulate(public_key: bytes) -> Tuple[bytes, bytes]:
+    """Encapsulate a fresh 32-byte shared secret. Returns ``(ciphertext, shared_secret)``."""
+
+def kem_decapsulate(secret_key: bytes, ciphertext: bytes) -> bytes:
+    """Recover the 32-byte shared secret from a ciphertext.
+
+    A ciphertext made for another key of the same suite yields an unrelated secret, not an error.
+    """
+
+def sign_keygen(suite: Union[Suite, str] = "pqbox-max") -> Tuple[bytes, bytes]:
+    """Generate a composite signing key pair. Returns ``(public_key, secret_key)``."""
+
+def sign(secret_key: bytes, message: bytes) -> bytes:
+    """Sign ``message`` with every component algorithm of the key's suite."""
+
+def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """Return ``True`` if every component signature verifies, ``False`` otherwise.
+
+    Raises ``PqboxError`` for malformed input or a signature of another suite.
+    """
+
+def seal(public_key: bytes, plaintext: bytes) -> bytes:
+    """Encrypt ``plaintext`` anonymously to a KEM public key (sealed box)."""
+
+def open(secret_key: bytes, sealed: bytes) -> bytes:
+    """Decrypt a sealed box. Raises ``PqboxError`` (code ``"Decrypt"``) if it was tampered with
+    or sealed to another key."""
+
+def generate_key() -> bytes:
+    """Return a fresh random 32-byte AEAD key."""
+
+def encrypt(
+    key: bytes,
+    plaintext: bytes,
+    aad: bytes = b"",
+    algorithm: Union[AeadAlgorithm, str] = "xchacha20poly1305",
+) -> bytes:
+    """Encrypt with a random nonce. The output carries a header naming the cipher."""
+
+def decrypt(key: bytes, data: bytes, aad: bytes = b"") -> bytes:
+    """Decrypt the output of :func:`encrypt` with the same key and ``aad``."""
+
+def hkdf_sha256(ikm: bytes, salt: bytes = b"", info: bytes = b"", length: int = 32) -> bytes:
+    """HKDF-SHA-256 (RFC 5869). ``length`` is at most 8160."""
+
+def hmac_sha256(key: bytes, message: bytes) -> bytes:
+    """HMAC-SHA-256 (RFC 2104), 32 bytes."""
+
+def hmac_sha256_verify(key: bytes, message: bytes, tag: bytes) -> bool:
+    """Check an HMAC-SHA-256 tag in constant time."""
+
+def sha256(data: bytes) -> bytes:
+    """SHA-256 digest (32 bytes)."""
+
+def sha3_256(data: bytes) -> bytes:
+    """SHA3-256 digest (32 bytes)."""
+
+def blake3(data: bytes) -> bytes:
+    """BLAKE3 digest (32 bytes)."""
+
+def hash(data: bytes, algorithm: Union[HashAlgorithm, str] = "sha256") -> bytes:
+    """Digest ``data`` with ``algorithm``."""
+
+def password_hash(
+    password: Union[bytes, str],
+    m_cost: int = 65536,
+    t_cost: int = 3,
+    p_cost: int = 1,
+) -> str:
+    """Hash a password with Argon2id (memory in KiB) and return a PHC string."""
+
+def password_verify(password: Union[bytes, str], phc: str) -> bool:
+    """Check a password against an Argon2id PHC string.
+
+    Returns ``False`` for a wrong password; raises ``PqboxError`` for a malformed string.
+    """
