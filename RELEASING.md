@@ -179,7 +179,11 @@ Actions packages. Everything else, including minor bumps of 0.x crates (breaking
 rules, which covers most RustCrypto crates), majors and pre-releases, gets the `needs-review`
 label. The ruleset "main: CI must pass" holds the merge until every CI job passes (the workflow
 refuses to enable auto-merge if `main` requires no check, since `gh pr merge --auto` would then
-merge at once). Repository admins bypass the ruleset, so they can still push to `main`.
+merge at once). On top of Dependabot's cooldown, it enables auto-merge only once every new version
+was published at least 72 hours earlier on its registry (crates.io, npm, PyPI, or the GitHub
+release of an action); a younger or undated one gets the `waiting-cooldown` label and is
+re-checked every day, and security updates are not held. Repository admins bypass the ruleset,
+so they can still push to `main`.
 `GITHUB_TOKEN` cannot bypass a ruleset in a personal repository, so `scripts/release-commit.sh`
 makes the version-bump commit on a staging branch, gives it the statuses `main` requires (it only
 changes version numbers of a commit that passed CI), and fast-forwards `main` to it.

@@ -8,6 +8,13 @@ name: Dependabot auto-merge
 # updates fetch-metadata cannot classify, and wasm-bindgen (it must match the CLI pinned in CI).
 # The merge itself happens only once every required CI check passes (the ruleset on main).
 #
+# On top of Dependabot's own cooldown (three days, in dependabot.yml), auto-merge is enabled only
+# once every new version was published at least 72 hours ago on its registry (crates.io, npm,
+# PyPI, or the GitHub release or annotated tag of an action). A younger version, or one whose date
+# cannot be found, gets the waiting-cooldown label instead; the scheduled run below re-runs the
+# check on those pull requests every day until they pass. Security updates are not held, as
+# Dependabot's cooldown does not hold them either.
+#
 # Merges made with GITHUB_TOKEN start no workflow, so the push to main would run neither CI nor
 # Release. With a DEPENDABOT_AUTOMERGE_TOKEN Dependabot secret (a GitHub App or fine-grained token
 # with contents and pull-requests write), auto-merge is enabled with it and the merge runs CI and
@@ -15,6 +22,10 @@ name: Dependabot auto-merge
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+  # Re-evaluates the pull requests labelled waiting-cooldown.
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -22,7 +33,9 @@ jobs:
   automerge:
     name: Auto-merge or flag for review
     # Only Dependabot's own pull requests and pushes: a human pushing to the branch disarms it.
+    # A re-run (see recheck below) keeps the original actor, so it passes this test too.
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.actor == 'dependabot[bot]' &&
       github.repository == 'maxgfr/pqbox'
@@ -65,8 +78,79 @@ jobs:
           else
             echo "decision=review" >> "$GITHUB_OUTPUT"
           fi
-      - name: Enable auto-merge
+      - name: Check that every new version is three days old
+        id: age
         if: steps.decide.outputs.decision == 'merge'
+        env:
+          DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          GH_TOKEN: ${{ github.token }}
+          USER_AGENT: pqbox-release (github.com/maxgfr/pqbox)
+          MIN_AGE_HOURS: 72
+        run: |
+          # Prints one line per dependency, "ok", "wait" or "unknown", with the publication date.
+          # Every lookup failure leaves the date empty, which holds the update ("unknown").
+          fetch() { curl -fsSL --retry 3 --max-time 30 -A "$USER_AGENT" "$1" 2>/dev/null || true; }
+          published_at() { # ecosystem name version
+            case "$1" in
+              cargo) fetch "https://crates.io/api/v1/crates/$2/$3" | jq -r '.version.created_at // empty' ;;
+              npm_and_yarn) fetch "https://registry.npmjs.org/${2/\//%2f}" | jq -r --arg v "$3" '.time[$v] // empty' ;;
+              pip) fetch "https://pypi.org/pypi/$2/$3/json" | jq -r '[.urls[].upload_time_iso_8601] | min // empty' ;;
+              github_actions)
+                # The release date, else the date of an annotated tag (a lightweight tag has none).
+                local repo tag date ref
+                repo=$(cut -d/ -f1-2 <<<"$2")
+                for tag in "v${3#v}" "${3#v}"; do
+                  date=$(gh api "repos/$repo/releases/tags/$tag" --jq '.published_at // empty' 2>/dev/null || true)
+                  if [ -z "$date" ]; then
+                    ref=$(gh api "repos/$repo/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha' 2>/dev/null || true)
+                    [ -z "$ref" ] || date=$(gh api "repos/$repo/git/tags/$ref" --jq '.tagger.date // empty' 2>/dev/null || true)
+                  fi
+                  [ -z "$date" ] || { echo "$date"; return; }
+                done ;;
+            esac
+          }
+          # A security update: fetch-metadata's ghsaId (set only with alert-lookup, which needs a
+          # PAT or App token), or a reviewed GitHub advisory affecting the previous version.
+          security_fix() { # ecosystem name prev-version ghsa-id
+            [ -z "$4" ] || return 0
+            local ecosystem
+            case "$1" in
+              cargo) ecosystem=rust ;; npm_and_yarn) ecosystem=npm ;; pip) ecosystem=pip ;;
+              github_actions) ecosystem=actions ;; *) return 1 ;;
+            esac
+            [ "$(gh api -X GET /advisories -f ecosystem="$ecosystem" -f affects="$2@$3" -f per_page=1 \
+              --jq 'length' 2>/dev/null || echo 0)" -gt 0 ]
+          }
+          now=$(date -u +%s)
+          lines=$(jq -r '.[] | [.packageEcosystem, .dependencyName, .newVersion // "", .prevVersion // "", .ghsaId // ""] | @tsv' <<<"$DEPENDENCIES")
+          verdicts=""
+          while IFS=$'\t' read -r ecosystem name version prev ghsa; do
+            [ -n "$name" ] || continue
+            line="$ecosystem $name $version"
+            if ! [[ "$name" =~ ^[A-Za-z0-9@._/-]+$ && "$version" =~ ^[A-Za-z0-9.+_-]+$ ]]; then
+              verdicts+="unknown (unexpected name or version) $line"$'\n'
+            elif [ -n "$prev" ] && security_fix "$ecosystem" "$name" "$prev" "$ghsa"; then
+              verdicts+="ok (security update, not held) $line"$'\n'
+            else
+              published=$(published_at "$ecosystem" "$name" "$version") || published=""
+              if [ -z "$published" ] || ! seconds=$(date -u -d "$published" +%s 2>/dev/null); then
+                verdicts+="unknown (publication date not found) $line"$'\n'
+              elif [ $((now - seconds)) -ge $((MIN_AGE_HOURS * 3600)) ]; then
+                verdicts+="ok (published $published) $line"$'\n'
+              else
+                verdicts+="wait (published $published, less than $MIN_AGE_HOURS hours ago) $line"$'\n'
+              fi
+            fi
+          done <<<"$lines"
+          verdicts=${verdicts%$'\n'}
+          echo "$verdicts"
+          if [ -n "$verdicts" ] && ! grep -qv '^ok ' <<<"$verdicts"; then
+            echo "old-enough=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "old-enough=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Enable auto-merge
+        if: steps.decide.outputs.decision == 'merge' && steps.age.outputs.old-enough == 'true'
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN || github.token }}
           PR: ${{ github.event.pull_request.html_url }}
@@ -78,7 +162,19 @@ jobs:
             echo "::error::main requires no status check, so auto-merge would not wait for CI; not merging"
             exit 1
           fi
+          gh pr edit "$PR" --remove-label waiting-cooldown 2>/dev/null || true
           gh pr merge --auto --squash "$PR"
+      - name: Hold until every new version is three days old
+        if: steps.decide.outputs.decision == 'merge' && steps.age.outputs.old-enough != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh label create waiting-cooldown --repo "$GITHUB_REPOSITORY" --color fbca04 \
+            --description "A dependency update held until its new versions are three days old" 2>/dev/null || true
+          gh pr edit "$PR" --add-label waiting-cooldown
+          gh pr merge --disable-auto "$PR" 2>/dev/null || true
+          echo "::notice::held: a new version is less than three days old, or its date is unknown; re-checked daily"
       - name: Flag for review
         if: steps.decide.outputs.decision == 'review'
         env:
@@ -87,5 +183,38 @@ jobs:
         run: |
           gh label create needs-review --repo "$GITHUB_REPOSITORY" --color d93f0b \
             --description "A dependency update that is not merged automatically" 2>/dev/null || true
-          gh pr edit "$PR" --add-label needs-review
+          gh pr edit "$PR" --add-label needs-review --remove-label waiting-cooldown 2>/dev/null ||
+            gh pr edit "$PR" --add-label needs-review
           gh pr merge --disable-auto "$PR" 2>/dev/null || true
+
+  recheck:
+    name: Re-check updates waiting for the cooldown
+    # fetch-metadata only reads a pull_request event, so this re-runs the pull request's own run
+    # of this workflow (for its current head), which applies the same rules again.
+    if: github.event_name != 'pull_request' && github.repository == 'maxgfr/pqbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Re-run the auto-merge check of each held pull request
+        run: |
+          prs=$(gh pr list --state open --label waiting-cooldown --author app/dependabot \
+            --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"')
+          [ -n "$prs" ] || { echo "no pull request is waiting for the cooldown"; exit 0; }
+          while read -r pr sha; do
+            run=$(gh run list --workflow dependabot-automerge.yml --event pull_request --commit "$sha" \
+              --json databaseId,status --jq '[.[] | select(.status == "completed")][0].databaseId // empty')
+            if [ -z "$run" ]; then
+              echo "::warning::#$pr: no completed auto-merge run for $sha"
+            elif gh run rerun "$run"; then
+              echo "#$pr: re-running $run"
+            else
+              echo "::warning::#$pr: could not re-run $run"
+            fi
+          done <<<"$prs"
