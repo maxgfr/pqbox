@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits"],
+  "rangeStrategy": "pin",
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "packageRules": [
+    {
+      "description": "RustCrypto and the other cryptographic crates move together: one grouped PR, reviewed by hand unless it is a patch.",
+      "groupName": "RustCrypto",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": [
+        "x-wing", "ml-kem", "ml-dsa", "slh-dsa", "ed25519-dalek", "x25519-dalek", "p384",
+        "chacha20poly1305", "aes-gcm", "hkdf", "hmac", "sha2", "sha3", "argon2", "subtle",
+        "zeroize", "rand_core", "getrandom", "blake3", "classic-mceliece-rust"
+      ]
+    },
+    {
+      "description": "Patch updates merge on their own once CI is green.",
+      "matchUpdateTypes": ["patch", "pin", "digest"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Minor and major updates, including RustCrypto minors (which are breaking before 1.0), always need a review.",
+      "matchUpdateTypes": ["minor", "major"],
+      "automerge": false
+    },
+    {
+      "description": "wasm-bindgen must match the CLI pinned in CI.",
+      "matchPackageNames": ["wasm-bindgen", "wasm-bindgen-cli"],
+      "groupName": "wasm-bindgen",
+      "automerge": false
+    }
+  ]
+}
