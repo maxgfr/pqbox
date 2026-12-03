@@ -19,3 +19,7 @@ pyo3 = { version = "=0.30.1", features = ["abi3-py39"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 zeroize = "=1.9.1"
+
+[features]
+# The pqbox-paranoid suite (Classic McEliece + SLH-DSA); off by default in pqbox-core.
+paranoid = ["pqbox/paranoid"]

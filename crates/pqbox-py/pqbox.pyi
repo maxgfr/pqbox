@@ -3,9 +3,15 @@ hashing and Argon2id, backed by a Rust core.
 
 Every function takes and returns ``bytes``. Serialized keys, ciphertexts, signatures and sealed
 boxes start with the ``PQB`` header (magic, format version, object type, suite id).
+
+Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
+``pqbox-max`` objects only, unless other suites are named in their keyword-only
+``allow_suites`` argument. Anything else raises ``PqboxError`` with code ``"SuiteNotAllowed"``.
+``xwing`` is for compatibility; ``pqbox-paranoid`` relies on SLH-DSA from a release-candidate
+crate (``slh-dsa`` 0.2.0-rc.5) and is experimental.
 """
 
-from typing import Final, Literal, Tuple, Union
+from typing import Final, Literal, Optional, Sequence, Tuple, Union
 
 __version__: Final[str]
 
@@ -13,8 +19,9 @@ Suite = Literal["xwing", "pqbox-max", "pqbox-paranoid"]
 AeadAlgorithm = Literal["xchacha20poly1305", "aes256gcm"]
 HashAlgorithm = Literal["sha256", "sha3-256", "blake3"]
 
-SUITES: Final[Tuple[str, str, str]]
-"""All suite names: ``("xwing", "pqbox-max", "pqbox-paranoid")``."""
+SUITES: Final[Tuple[str, ...]]
+"""The suites compiled into this build: ``("xwing", "pqbox-max", "pqbox-paranoid")`` for the
+published wheels."""
 
 DEFAULT_SUITE: Final[str]
 """The default suite, ``"pqbox-max"``."""
@@ -23,7 +30,8 @@ class PqboxError(ValueError):
     """Raised by every pqbox operation that fails.
 
     The message reads ``"<code>: <description>"``; ``code`` is a stable name such as
-    ``"Decrypt"``, ``"BadMagic"``, ``"UnsupportedVersion"`` or ``"SuiteMismatch"``.
+    ``"Decrypt"``, ``"BadMagic"``, ``"UnsupportedVersion"``, ``"SuiteMismatch"`` or
+    ``"SuiteNotAllowed"``.
     """
 
     code: str
@@ -34,10 +42,14 @@ def kem_keygen(suite: Union[Suite, str] = "pqbox-max") -> Tuple[bytes, bytes]:
     ``"pqbox-paranoid"`` key generation takes noticeably longer and yields a 1.3 MB public key.
     """
 
-def kem_encapsulate(public_key: bytes) -> Tuple[bytes, bytes]:
+def kem_encapsulate(
+    public_key: bytes, *, allow_suites: Optional[Sequence[str]] = None
+) -> Tuple[bytes, bytes]:
     """Encapsulate a fresh 32-byte shared secret. Returns ``(ciphertext, shared_secret)``."""
 
-def kem_decapsulate(secret_key: bytes, ciphertext: bytes) -> bytes:
+def kem_decapsulate(
+    secret_key: bytes, ciphertext: bytes, *, allow_suites: Optional[Sequence[str]] = None
+) -> bytes:
     """Recover the 32-byte shared secret from a ciphertext.
 
     A ciphertext made for another key of the same suite yields an unrelated secret, not an error.
@@ -46,19 +58,26 @@ def kem_decapsulate(secret_key: bytes, ciphertext: bytes) -> bytes:
 def sign_keygen(suite: Union[Suite, str] = "pqbox-max") -> Tuple[bytes, bytes]:
     """Generate a composite signing key pair. Returns ``(public_key, secret_key)``."""
 
-def sign(secret_key: bytes, message: bytes) -> bytes:
+def sign(secret_key: bytes, message: bytes, *, allow_suites: Optional[Sequence[str]] = None) -> bytes:
     """Sign ``message`` with every component algorithm of the key's suite."""
 
-def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
+def verify(
+    public_key: bytes,
+    message: bytes,
+    signature: bytes,
+    *,
+    allow_suites: Optional[Sequence[str]] = None,
+) -> bool:
     """Return ``True`` if every component signature verifies, ``False`` otherwise.
 
-    Raises ``PqboxError`` for malformed input or a signature of another suite.
+    Raises ``PqboxError`` for malformed input, a signature of another suite or a suite that is
+    not allowed. Signatures are strongly unforgeable: the ECDSA P-384 half must be low-S.
     """
 
-def seal(public_key: bytes, plaintext: bytes) -> bytes:
+def seal(public_key: bytes, plaintext: bytes, *, allow_suites: Optional[Sequence[str]] = None) -> bytes:
     """Encrypt ``plaintext`` anonymously to a KEM public key (sealed box)."""
 
-def open(secret_key: bytes, sealed: bytes) -> bytes:
+def open(secret_key: bytes, sealed: bytes, *, allow_suites: Optional[Sequence[str]] = None) -> bytes:
     """Decrypt a sealed box. Raises ``PqboxError`` (code ``"Decrypt"``) if it was tampered with
     or sealed to another key."""
 
@@ -71,7 +90,12 @@ def encrypt(
     aad: bytes = b"",
     algorithm: Union[AeadAlgorithm, str] = "xchacha20poly1305",
 ) -> bytes:
-    """Encrypt with a random nonce. The output carries a header naming the cipher."""
+    """Encrypt with a random nonce. The output carries a header naming the cipher.
+
+    With ``"aes256gcm"`` the nonce is 96 random bits: encrypt at most about 2**32 messages under
+    one key (NIST SP 800-38D), then rotate it. The default XChaCha20-Poly1305 has a 192-bit nonce
+    and no practical limit; prefer it for long-lived keys.
+    """
 
 def decrypt(key: bytes, data: bytes, aad: bytes = b"") -> bytes:
     """Decrypt the output of :func:`encrypt` with the same key and ``aad``."""

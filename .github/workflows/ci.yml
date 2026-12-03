@@ -29,16 +29,22 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo fmt --all --check
+      # Every check runs without and with the `paranoid` feature (off by default in pqbox-core).
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --features paranoid -- -D warnings
       # The core also passes pedantic lints; unwrap, expect, panics and slice indexing are denied
       # outside tests by attributes in its lib.rs.
       - run: cargo clippy -p pqbox --all-targets --locked -- -D warnings -W clippy::pedantic
+      - run: cargo clippy -p pqbox --all-targets --locked --features paranoid -- -D warnings -W clippy::pedantic
       - run: cargo clippy -p pqbox-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p pqbox-wasm --target wasm32-unknown-unknown --locked --features paranoid -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --features paranoid
       - name: One getrandom in every build
         run: |
           # cargo tree -i fails when several getrandom versions are in the graph, which fails the step.
-          for args in "-p pqbox-cli" "-p pqbox-wasm --target wasm32-unknown-unknown"; do
+          for args in "-p pqbox-cli" "-p pqbox-cli --features paranoid" "-p pqbox-wasm --target wasm32-unknown-unknown" \
+            "-p pqbox-wasm --target wasm32-unknown-unknown --features paranoid"; do
             # shellcheck disable=SC2086 # $args is split on purpose
             out=$(cargo tree $args -e normal -i getrandom --depth 0 --prefix none)
             echo "$args: $out"

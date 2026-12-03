@@ -49,6 +49,9 @@ function codeOf(f: () => unknown): string {
   throw new Error("expected a PqboxError");
 }
 
+// Only pqbox-max is accepted by default; these tests exercise every suite on purpose.
+const all = { allowSuites: SUITES };
+
 describe("metadata", () => {
   it("exposes suites and version", () => {
     expect(SUITES).toEqual(["xwing", "pqbox-max", "pqbox-paranoid"]);
@@ -61,24 +64,24 @@ describe.each(SUITES.map((s) => [s] as [Suite]))("suite %s", (suite) => {
   it("KEM, sealed box and signature round trips", () => {
     const kem = kemKeygen(suite);
     expect(Array.from(kem.publicKey.slice(0, 6))).toEqual([0x50, 0x51, 0x42, 0x02, 0x01, SUITES.indexOf(suite) + 1]);
-    const { ciphertext, sharedSecret } = kemEncapsulate(kem.publicKey);
+    const { ciphertext, sharedSecret } = kemEncapsulate(kem.publicKey, all);
     expect(sharedSecret.length).toBe(32);
-    expect(toHex(kemDecapsulate(kem.secretKey, ciphertext))).toBe(toHex(sharedSecret));
+    expect(toHex(kemDecapsulate(kem.secretKey, ciphertext, all))).toBe(toHex(sharedSecret));
 
     const msg = text("attack at dawn");
-    const box = seal(kem.publicKey, msg);
-    expect(open(kem.secretKey, box)).toEqual(msg);
+    const box = seal(kem.publicKey, msg, all);
+    expect(open(kem.secretKey, box, all)).toEqual(msg);
     // Tamper: the last byte (tag) and a byte inside the KEM ciphertext.
-    expect(codeOf(() => open(kem.secretKey, flip(box, box.length - 1)))).toBe("Decrypt");
-    expect(() => open(kem.secretKey, flip(box, 20))).toThrow(PqboxError);
-    expect(codeOf(() => open(kem.secretKey, box.slice(0, 40)))).toBe("InvalidLength");
+    expect(codeOf(() => open(kem.secretKey, flip(box, box.length - 1), all))).toBe("Decrypt");
+    expect(() => open(kem.secretKey, flip(box, 20), all)).toThrow(PqboxError);
+    expect(codeOf(() => open(kem.secretKey, box.slice(0, 40), all))).toBe("InvalidLength");
 
     const sk = signKeygen(suite);
-    const sig = sign(sk.secretKey, msg);
-    expect(verify(sk.publicKey, msg, sig)).toBe(true);
-    expect(verify(sk.publicKey, text("attack at dusk"), sig)).toBe(false);
-    expect(verify(sk.publicKey, msg, flip(sig, 10))).toBe(false);
-    expect(verify(sk.publicKey, msg, flip(sig, sig.length - 1))).toBe(false);
+    const sig = sign(sk.secretKey, msg, all);
+    expect(verify(sk.publicKey, msg, sig, all)).toBe(true);
+    expect(verify(sk.publicKey, text("attack at dusk"), sig, all)).toBe(false);
+    expect(verify(sk.publicKey, msg, flip(sig, 10), all)).toBe(false);
+    expect(verify(sk.publicKey, msg, flip(sig, sig.length - 1), all)).toBe(false);
   });
 });
 
@@ -87,11 +90,11 @@ describe("wrong keys and suites", () => {
     const a = kemKeygen("pqbox-max");
     const b = kemKeygen("pqbox-max");
     const x = kemKeygen("xwing");
-    const box = seal(a.publicKey, text("secret"));
-    expect(codeOf(() => open(b.secretKey, box))).toBe("Decrypt");
-    expect(codeOf(() => open(x.secretKey, box))).toBe("SuiteMismatch");
-    const { ciphertext } = kemEncapsulate(x.publicKey);
-    expect(codeOf(() => kemDecapsulate(a.secretKey, ciphertext))).toBe("SuiteMismatch");
+    const box = seal(a.publicKey, text("secret"), all);
+    expect(codeOf(() => open(b.secretKey, box, all))).toBe("Decrypt");
+    expect(codeOf(() => open(x.secretKey, box, all))).toBe("SuiteMismatch");
+    const { ciphertext } = kemEncapsulate(x.publicKey, all);
+    expect(codeOf(() => kemDecapsulate(a.secretKey, ciphertext, all))).toBe("SuiteMismatch");
   });
 
   it("rejects signatures from another key or suite", () => {
@@ -99,8 +102,8 @@ describe("wrong keys and suites", () => {
     const b = signKeygen("pqbox-max");
     const x = signKeygen("xwing");
     const msg = text("hello");
-    expect(verify(b.publicKey, msg, sign(a.secretKey, msg))).toBe(false);
-    expect(codeOf(() => verify(a.publicKey, msg, sign(x.secretKey, msg)))).toBe("SuiteMismatch");
+    expect(verify(b.publicKey, msg, sign(a.secretKey, msg, all), all)).toBe(false);
+    expect(codeOf(() => verify(a.publicKey, msg, sign(x.secretKey, msg, all), all))).toBe("SuiteMismatch");
   });
 
   it("reports parse errors with stable codes", () => {
@@ -114,6 +117,45 @@ describe("wrong keys and suites", () => {
     s9[5] = 9;
     expect(codeOf(() => seal(s9, text("x")))).toBe("UnknownSuite");
     expect(codeOf(() => kemKeygen("rsa" as Suite))).toBe("InvalidParams");
+  });
+});
+
+describe("suite policy", () => {
+  it.each(["xwing", "pqbox-paranoid"] as const)("reads %s objects only when allowed", (suite) => {
+    const kem = kemKeygen(suite);
+    const sk = signKeygen(suite);
+    const allow = { allowSuites: [suite] };
+    const box = seal(kem.publicKey, text("m"), allow);
+    const { ciphertext } = kemEncapsulate(kem.publicKey, allow);
+    const sig = sign(sk.secretKey, text("m"), allow);
+    const calls: ((o?: { allowSuites?: readonly Suite[] }) => unknown)[] = [
+      (o) => seal(kem.publicKey, text("m"), o),
+      (o) => open(kem.secretKey, box, o),
+      (o) => kemEncapsulate(kem.publicKey, o),
+      (o) => kemDecapsulate(kem.secretKey, ciphertext, o),
+      (o) => sign(sk.secretKey, text("m"), o),
+      (o) => verify(sk.publicKey, text("m"), sig, o),
+      (o) => raw.seal(kem.publicKey, text("m"), (o?.allowSuites ?? []) as string[]),
+      (o) => raw.verify(sk.publicKey, text("m"), sig, (o?.allowSuites ?? []) as string[]),
+    ];
+    for (const f of calls) {
+      for (const refused of [undefined, {}, { allowSuites: [] }, { allowSuites: ["pqbox-max"] as Suite[] }]) {
+        expect(() => f(refused)).toThrow(`suite ${suite} is not allowed`);
+      }
+      f(allow);
+    }
+    expect(codeOf(() => open(kem.secretKey, box))).toBe("SuiteNotAllowed");
+    expect(open(kem.secretKey, box, allow)).toEqual(text("m"));
+    expect(verify(sk.publicKey, text("m"), sig, allow)).toBe(true);
+  });
+
+  it("checks the allowSuites option", () => {
+    const kem = kemKeygen();
+    expect(seal(kem.publicKey, text("m"), { allowSuites: ["xwing"] }).length).toBeGreaterThan(0);
+    expect(codeOf(() => seal(kem.publicKey, text("m"), { allowSuites: ["rsa" as Suite] }))).toBe("InvalidParams");
+    expect(codeOf(() => seal(kem.publicKey, text("m"), { allowSuites: "xwing" as unknown as Suite[] }))).toBe(
+      "InvalidParams",
+    );
   });
 });
 

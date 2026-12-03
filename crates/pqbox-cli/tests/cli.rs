@@ -73,7 +73,8 @@ fn seal_open_round_trip(suite: &str, raw: bool) {
     ok(&args, b"");
     let msg = b"attack at dawn\x00\xff";
     let pub_path = dir.path("k.pub");
-    let mut args = vec!["seal", "--to", s(&pub_path)];
+    // Only pqbox-max is accepted by default; the other suites are allowed explicitly.
+    let mut args = vec!["seal", "--allow-suite", suite, "--to", s(&pub_path)];
     if raw {
         args.push("--raw");
     }
@@ -84,7 +85,7 @@ fn seal_open_round_trip(suite: &str, raw: bool) {
         assert!(sealed.ends_with(b"\n"));
     }
     let sec_path = dir.path("k.sec");
-    let opened = ok(&["open", "--key", s(&sec_path)], &sealed);
+    let opened = ok(&["open", "--allow-suite", suite, "--key", s(&sec_path)], &sealed);
     assert_eq!(opened, msg);
 }
 
@@ -103,6 +104,7 @@ fn seal_open_max_raw() {
     seal_open_round_trip("max", true);
 }
 
+#[cfg(feature = "paranoid")]
 #[test]
 fn seal_open_paranoid_raw() {
     seal_open_round_trip("paranoid", true);
@@ -237,35 +239,69 @@ fn keygen_refuses_before_writing_when_the_public_key_exists() {
 fn sign_verify(suite: &str) {
     let dir = TempDir::new();
     ok(&["keygen", "sign", "--suite", suite, "-o", s(&dir.path("s"))], b"");
-    let sig = ok(&["sign", "--key", s(&dir.path("s.sec"))], b"message");
+    let sig = ok(
+        &["sign", "--allow-suite", suite, "--key", s(&dir.path("s.sec"))],
+        b"message",
+    );
     let sig_path = dir.path("m.sig");
     fs::write(&sig_path, &sig).unwrap();
     let pk = dir.path("s.pub");
-    let good = run(&["verify", "--key", s(&pk), "--sig", s(&sig_path)], b"message");
+    let good = run(
+        &["verify", "--allow-suite", suite, "--key", s(&pk), "--sig", s(&sig_path)],
+        b"message",
+    );
     assert_eq!(good.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&good.stderr).contains("OK"));
-    let bad = run(&["verify", "--key", s(&pk), "--sig", s(&sig_path)], b"messagE");
+    let bad = run(
+        &["verify", "--allow-suite", suite, "--key", s(&pk), "--sig", s(&sig_path)],
+        b"messagE",
+    );
     assert_eq!(bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("BAD signature"));
 
     // A raw signature with one flipped bit in the signature body is rejected too.
     let raw_sig_path = dir.path("m.rawsig");
-    let raw_sig = ok(&["sign", "--key", s(&dir.path("s.sec")), "--raw"], b"message");
+    let raw_sig = ok(
+        &["sign", "--allow-suite", suite, "--key", s(&dir.path("s.sec")), "--raw"],
+        b"message",
+    );
     let mut tampered = raw_sig.clone();
     let i = tampered.len() - 1;
     tampered[i] ^= 1;
     fs::write(&raw_sig_path, &raw_sig).unwrap();
     assert_eq!(
-        run(&["verify", "--key", s(&pk), "--sig", s(&raw_sig_path)], b"message")
-            .status
-            .code(),
+        run(
+            &[
+                "verify",
+                "--allow-suite",
+                suite,
+                "--key",
+                s(&pk),
+                "--sig",
+                s(&raw_sig_path)
+            ],
+            b"message"
+        )
+        .status
+        .code(),
         Some(0)
     );
     fs::write(&raw_sig_path, &tampered).unwrap();
     assert_eq!(
-        run(&["verify", "--key", s(&pk), "--sig", s(&raw_sig_path)], b"message")
-            .status
-            .code(),
+        run(
+            &[
+                "verify",
+                "--allow-suite",
+                suite,
+                "--key",
+                s(&pk),
+                "--sig",
+                s(&raw_sig_path)
+            ],
+            b"message"
+        )
+        .status
+        .code(),
         Some(1)
     );
 }
@@ -306,9 +342,15 @@ fn wrong_suite_and_wrong_kind_fail_with_exit_2() {
     ok(&["keygen", "kem", "--suite", "xwing", "-o", s(&dir.path("x"))], b"");
     ok(&["keygen", "kem", "--suite", "pqbox-max", "-o", s(&dir.path("m"))], b"");
     ok(&["keygen", "sign", "-o", s(&dir.path("s"))], b"");
-    let sealed = ok(&["seal", "--to", s(&dir.path("x.pub"))], b"hi");
+    let sealed = ok(
+        &["seal", "--allow-suite", "xwing", "--to", s(&dir.path("x.pub"))],
+        b"hi",
+    );
     // Sealed to an xwing key, opened with a pqbox-max key.
-    let out = run(&["open", "--key", s(&dir.path("m.sec"))], &sealed);
+    let out = run(
+        &["open", "--allow-suite", "xwing", "--key", s(&dir.path("m.sec"))],
+        &sealed,
+    );
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("error: suite mismatch"));
     // A signing key used to seal.
@@ -321,4 +363,57 @@ fn wrong_suite_and_wrong_kind_fail_with_exit_2() {
     // Unknown suite name.
     let out = run(&["keygen", "kem", "--suite", "rsa", "-o", s(&dir.path("r"))], b"");
     assert_eq!(out.status.code(), Some(2));
+}
+
+/// Only pqbox-max objects are accepted unless another suite is allowed with `--allow-suite`.
+#[test]
+fn other_suites_need_allow_suite() {
+    let dir = TempDir::new();
+    ok(&["keygen", "kem", "--suite", "xwing", "-o", s(&dir.path("x"))], b"");
+    ok(&["keygen", "sign", "--suite", "xwing", "-o", s(&dir.path("y"))], b"");
+    let refused = |out: Output| {
+        assert_eq!(out.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(err.contains("suite xwing is not allowed"), "{err}");
+    };
+    refused(run(&["seal", "--to", s(&dir.path("x.pub"))], b"hi"));
+    let sealed = ok(
+        &["seal", "--allow-suite", "xwing", "--to", s(&dir.path("x.pub"))],
+        b"hi",
+    );
+    refused(run(&["open", "--key", s(&dir.path("x.sec"))], &sealed));
+    let opened = ok(
+        &["open", "--allow-suite", "xwing", "--key", s(&dir.path("x.sec"))],
+        &sealed,
+    );
+    assert_eq!(opened, b"hi");
+    refused(run(&["sign", "--key", s(&dir.path("y.sec"))], b"m"));
+    let sig = ok(
+        &["sign", "--allow-suite", "xwing", "--key", s(&dir.path("y.sec"))],
+        b"m",
+    );
+    fs::write(dir.path("m.sig"), &sig).unwrap();
+    let (pk, sig) = (dir.path("y.pub"), dir.path("m.sig"));
+    let verify = ["verify", "--key", s(&pk), "--sig", s(&sig)];
+    refused(run(&verify, b"m"));
+    let mut allowed = verify.to_vec();
+    allowed.extend(["--allow-suite", "xwing"]);
+    assert_eq!(run(&allowed, b"m").status.code(), Some(0));
+    // An unknown suite name is an error, not ignored.
+    let out = run(&["seal", "--allow-suite", "rsa", "--to", s(&dir.path("x.pub"))], b"hi");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+/// Without the `paranoid` build feature, the paranoid suite is refused as not compiled in.
+#[cfg(not(feature = "paranoid"))]
+#[test]
+fn paranoid_needs_the_build_feature() {
+    let dir = TempDir::new();
+    let out = run(
+        &["keygen", "kem", "--suite", "pqbox-paranoid", "-o", s(&dir.path("p"))],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not enabled in this build"));
+    assert_eq!(entries(&dir), Vec::<String>::new());
 }

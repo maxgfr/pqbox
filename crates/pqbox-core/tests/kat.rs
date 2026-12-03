@@ -146,12 +146,14 @@ fn pqbox_max_sign_halves_match_official_vectors() {
     assert_eq!(&pk[2592..], &hex(P384_PUB)[..]);
 }
 
+#[cfg(feature = "paranoid")]
 #[derive(Deserialize)]
 struct AcvpFile<T> {
     #[serde(rename = "testGroups")]
     groups: Vec<AcvpGroup<T>>,
 }
 
+#[cfg(feature = "paranoid")]
 #[derive(Deserialize)]
 struct AcvpGroup<T> {
     #[serde(rename = "parameterSet")]
@@ -159,6 +161,7 @@ struct AcvpGroup<T> {
     tests: Vec<T>,
 }
 
+#[cfg(feature = "paranoid")]
 #[derive(Deserialize)]
 struct SlhKeyGen {
     #[serde(rename = "skSeed")]
@@ -171,6 +174,7 @@ struct SlhKeyGen {
     pk: String,
 }
 
+#[cfg(feature = "paranoid")]
 #[derive(Deserialize)]
 struct SlhSigVer {
     #[serde(rename = "tcId")]
@@ -185,6 +189,7 @@ struct SlhSigVer {
 
 /// NIST ACVP SLH-DSA-SHAKE-256s key generation, through the `slh-dsa` crate and through the
 /// `pqbox-paranoid` signing key layout.
+#[cfg(feature = "paranoid")]
 #[test]
 fn slh_dsa_shake_256s_acvp_keygen() {
     let file: AcvpFile<SlhKeyGen> =
@@ -210,6 +215,7 @@ fn slh_dsa_shake_256s_acvp_keygen() {
 
 /// NIST ACVP SLH-DSA-SHAKE-256s signature verification (external interface, pure), as used by
 /// `pqbox-paranoid`.
+#[cfg(feature = "paranoid")]
 #[test]
 fn slh_dsa_shake_256s_acvp_sigver() {
     let file: AcvpFile<SlhSigVer> =

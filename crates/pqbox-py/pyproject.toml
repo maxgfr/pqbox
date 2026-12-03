@@ -30,7 +30,8 @@ Issues = "https://github.com/maxgfr/pqbox/issues"
 [tool.maturin]
 module-name = "pqbox"
 bindings = "pyo3"
-features = ["pyo3/extension-module"]
+# The wheel ships every suite, pqbox-paranoid included (about 66 KB of the wheel).
+features = ["pyo3/extension-module", "paranoid"]
 strip = true
 
 [tool.pytest.ini_options]

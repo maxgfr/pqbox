@@ -19,6 +19,14 @@ pub enum Error {
     /// The suite id is unknown.
     #[error("unknown pqbox suite 0x{0:02x}")]
     UnknownSuite(u8),
+    /// The suite exists but is not compiled into this build (`pqbox-paranoid` needs the
+    /// `paranoid` cargo feature).
+    #[error("suite {0} is not enabled in this build (cargo feature `paranoid`)")]
+    SuiteNotEnabled(&'static str),
+    /// The suite is valid but the [`crate::SuitePolicy`] in effect does not allow it. By default
+    /// only `pqbox-max` is accepted; `xwing` and `pqbox-paranoid` must be allowed explicitly.
+    #[error("suite {0} is not allowed here (allow it explicitly)")]
+    SuiteNotAllowed(&'static str),
     /// Two objects of different suites were used together (for example, a `pqbox-max` ciphertext
     /// with an `xwing` key).
     #[error("suite mismatch: expected {expected}, found {found}")]
@@ -69,6 +77,8 @@ impl Error {
             Self::UnsupportedVersion(_) => "UnsupportedVersion",
             Self::UnknownKind(_) => "UnknownKind",
             Self::UnknownSuite(_) => "UnknownSuite",
+            Self::SuiteNotEnabled(_) => "SuiteNotEnabled",
+            Self::SuiteNotAllowed(_) => "SuiteNotAllowed",
             Self::SuiteMismatch { .. } => "SuiteMismatch",
             Self::WrongKind { .. } => "WrongKind",
             Self::InvalidLength(_) => "InvalidLength",

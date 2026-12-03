@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use base64ct::{Base64, Encoding};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use pqbox::format::{self, Kind};
-use pqbox::{Suite, hash, kem, sign};
+use pqbox::{Suite, SuitePolicy, hash, kem, sign};
 use rand_core::UnwrapErr;
 use zeroize::Zeroizing;
 
@@ -29,6 +29,21 @@ enum KeyType {
     Sign,
 }
 
+/// The suites a command accepts in the keys, signatures and sealed boxes it reads.
+#[derive(Args)]
+struct Policy {
+    /// Also accept objects of this suite (xwing or pqbox-paranoid); repeatable. Only pqbox-max
+    /// is accepted by default.
+    #[arg(long = "allow-suite", value_name = "SUITE")]
+    allow_suite: Vec<String>,
+}
+
+impl Policy {
+    fn get(&self) -> Res<SuitePolicy> {
+        Ok(SuitePolicy::DEFAULT.allow_names(self.allow_suite.iter().map(String::as_str))?)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Generate a key pair: writes PREFIX.pub and PREFIX.sec (mode 0600).
@@ -36,7 +51,8 @@ enum Command {
         /// Key type.
         #[arg(value_enum)]
         kind: KeyType,
-        /// Suite: xwing (compat), pqbox-max (default) or pqbox-paranoid.
+        /// Suite: xwing (compat), pqbox-max (default) or pqbox-paranoid (needs the `paranoid`
+        /// build feature).
         #[arg(long, default_value = "pqbox-max")]
         suite: String,
         /// Output prefix.
@@ -63,6 +79,8 @@ enum Command {
         /// Write raw bytes instead of base64.
         #[arg(long)]
         raw: bool,
+        #[command(flatten)]
+        policy: Policy,
     },
     /// Open a sealed box with a KEM secret key.
     Open {
@@ -75,6 +93,8 @@ enum Command {
         /// Output file ("-" for stdout). A file is replaced atomically and gets mode 0600.
         #[arg(short, long, default_value = "-")]
         output: String,
+        #[command(flatten)]
+        policy: Policy,
     },
     /// Sign data with a signing secret key.
     Sign {
@@ -90,6 +110,8 @@ enum Command {
         /// Write raw bytes instead of base64.
         #[arg(long)]
         raw: bool,
+        #[command(flatten)]
+        policy: Policy,
     },
     /// Verify a signature: exit 0 if valid, 1 if not, 2 on other errors.
     Verify {
@@ -102,6 +124,8 @@ enum Command {
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
         input: String,
+        #[command(flatten)]
+        policy: Policy,
     },
     /// Hash data and print the digest in hex.
     Hash {
@@ -344,16 +368,28 @@ fn run(cli: Cli) -> Res<()> {
             raw,
             force,
         } => keygen(kind, &suite, &out, raw, force),
-        Command::Seal { to, input, output, raw } => {
-            let pk = kem::PublicKey::from_bytes(&read_object(&to)?)?;
+        Command::Seal {
+            to,
+            input,
+            output,
+            raw,
+            policy,
+        } => {
+            let pk = kem::PublicKey::from_bytes_with_policy(&read_object(&to)?, policy.get()?)?;
             let pt = read_input(&input)?;
             let sealed = pqbox::seal(&pk, &pt, &mut rng())?;
             write_output(&output, &encode(&sealed, raw), false)
         }
-        Command::Open { key, input, output } => {
-            let sk = kem::SecretKey::from_bytes(&read_object(&key)?)?;
+        Command::Open {
+            key,
+            input,
+            output,
+            policy,
+        } => {
+            let policy = policy.get()?;
+            let sk = kem::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy)?;
             let sealed = decode(&read_input(&input)?)?;
-            let pt = pqbox::open(&sk, &sealed)?;
+            let pt = pqbox::open_with_policy(&sk, &sealed, policy)?;
             write_output(&output, &pt, true)
         }
         Command::Sign {
@@ -361,15 +397,22 @@ fn run(cli: Cli) -> Res<()> {
             input,
             output,
             raw,
+            policy,
         } => {
-            let sk = sign::SecretKey::from_bytes(&read_object(&key)?)?;
+            let sk = sign::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy.get()?)?;
             let msg = read_input(&input)?;
             let sig = sk.sign(&msg, &mut rng())?;
             write_output(&output, &encode(&sig.to_bytes(), raw), false)
         }
-        Command::Verify { key, sig, input } => {
-            let pk = sign::PublicKey::from_bytes(&read_object(&key)?)?;
-            let sig = sign::Signature::from_bytes(&read_object(&sig)?)?;
+        Command::Verify {
+            key,
+            sig,
+            input,
+            policy,
+        } => {
+            let policy = policy.get()?;
+            let pk = sign::PublicKey::from_bytes_with_policy(&read_object(&key)?, policy)?;
+            let sig = sign::Signature::from_bytes_with_policy(&read_object(&sig)?, policy)?;
             let msg = read_input(&input)?;
             match pk.verify(&msg, &sig) {
                 Ok(()) => {

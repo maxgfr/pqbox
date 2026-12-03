@@ -21,8 +21,29 @@ different suites can never be mixed.
 | Id | Name | KEM | Signature | Use it for |
 |---|---|---|---|---|
 | `0x02` | **`pqbox-max`** (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 (SHA-384) | Everything, unless you have a reason below |
-| `0x03` | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 | Long-term archives and secrets meant to last decades, where size and speed do not matter |
+| `0x03` | `pqbox-paranoid` (experimental) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 | Long-term archives and secrets meant to last decades, where size and speed do not matter |
 | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519) | ML-DSA-65 + Ed25519 | Interop with X-Wing tooling such as hush. Never the default |
+
+**Suite policy.** The functions that read keys, ciphertexts, signatures and sealed boxes accept
+`pqbox-max` objects only. `xwing` and `pqbox-paranoid` objects are refused with
+`SuiteNotAllowed` unless the caller allows their suite explicitly, so an attacker cannot steer a
+caller onto a suite it did not choose (for instance by handing over an `xwing` public key):
+
+- Rust: `from_bytes_with_policy` and `open_with_policy` with a `SuitePolicy` such as
+  `SuitePolicy::DEFAULT.allow(Suite::XWing)` (`from_bytes` and `open` use `SuitePolicy::DEFAULT`);
+- Python: the keyword-only `allow_suites=["xwing"]` argument;
+- JavaScript: the `{ allowSuites: ["xwing"] }` option;
+- CLI: `--allow-suite xwing` (repeatable) on `seal`, `open`, `sign` and `verify`.
+
+Key generation takes the suite by name and needs no policy.
+
+**The `paranoid` feature.** `pqbox-paranoid` is **experimental**: its SLH-DSA half comes from
+`slh-dsa` 0.2.0-rc.5, a release candidate. The Rust crates compile it only with the `paranoid`
+cargo feature, off by default (`cargo add pqbox --features paranoid`,
+`cargo install pqbox-cli --features paranoid`); without it, paranoid objects are refused with
+`SuiteNotEnabled`. The Python wheels and the npm package include it: it adds about 66 KB to a
+wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the WebAssembly module (801 KB to 868 KB
+before wasm-bindgen).
 
 **Hybrid rationale.** A hybrid stays secure as long as one of its components holds. KEM shared
 secrets go through a combiner, so recovering the session key means breaking every component.
@@ -71,7 +92,7 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 |
 | Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.1 |
-| Signature | SLH-DSA-SHAKE-256s (FIPS 205) | `slh-dsa` 0.2.0-rc.5 |
+| Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0-rc.5 (release candidate) |
 | Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 |
 | Sealed box | suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305 | |
 | AEAD | XChaCha20-Poly1305 (default), AES-256-GCM | `chacha20poly1305` 0.11.0, `aes-gcm` 0.11.1 |
@@ -107,8 +128,8 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 ## Install
 
 ```sh
-cargo add pqbox                 # Rust library
-cargo install pqbox-cli         # `pqbox` command
+cargo add pqbox                 # Rust library (add `--features paranoid` for pqbox-paranoid)
+cargo install pqbox-cli         # `pqbox` command (same feature)
 pip install pqbox               # Python ≥ 3.9
 npm install pqbox               # Node ≥ 20, browsers
 ```
@@ -118,24 +139,31 @@ npm install pqbox               # Node ≥ 20, browsers
 ### Rust
 
 ```rust
-use pqbox::{Suite, kem, seal, sign};
+use pqbox::{Suite, SuitePolicy, kem, seal, sign};
 use rand_core::UnwrapErr;
 
 let mut rng = UnwrapErr(getrandom::SysRng); // getrandom 0.4 with the `sys_rng` feature
 
-// Sealed box to a recipient (default suite: pqbox-max).
+// Sealed box to a recipient (default suite: pqbox-max). The plaintext is wiped on drop.
 let recipient = kem::SecretKey::generate(Suite::default(), &mut rng)?;
 let sealed = seal::seal(recipient.public_key(), b"hello", &mut rng)?;
-assert_eq!(seal::open(&recipient, &sealed)?, b"hello");
+assert_eq!(*seal::open(&recipient, &sealed)?, b"hello");
 
 // Composite signature: every component must verify.
-let signer = sign::SecretKey::generate(Suite::Paranoid, &mut rng)?;
+let signer = sign::SecretKey::generate(Suite::Max, &mut rng)?;
 let sig = signer.sign(b"release v1.2.3", &mut rng)?;
 signer.public_key().verify(b"release v1.2.3", &sig)?;
 
-// Keys serialize with a versioned header.
+// Keys serialize with a versioned header. Parsers accept pqbox-max only by default.
 let bytes = recipient.public_key().to_bytes();
 assert_eq!(kem::PublicKey::from_bytes(&bytes)?.to_bytes(), bytes);
+
+// Other suites must be allowed explicitly.
+let legacy = kem::SecretKey::generate(Suite::XWing, &mut rng)?;
+let bytes = legacy.public_key().to_bytes();
+assert!(kem::PublicKey::from_bytes(&bytes).is_err()); // SuiteNotAllowed
+let policy = SuitePolicy::DEFAULT.allow(Suite::XWing);
+let pk = kem::PublicKey::from_bytes_with_policy(&bytes, policy)?;
 # Ok::<(), pqbox::Error>(())
 ```
 
@@ -148,9 +176,14 @@ pk, sk = pqbox.kem_keygen()                    # "pqbox-max"
 box = pqbox.seal(pk, b"hello")
 assert pqbox.open(sk, box) == b"hello"
 
-spk, ssk = pqbox.sign_keygen("pqbox-paranoid")
+spk, ssk = pqbox.sign_keygen()
 sig = pqbox.sign(ssk, b"release v1.2.3")
 assert pqbox.verify(spk, b"release v1.2.3", sig)
+
+# Suites other than pqbox-max are read only when allowed explicitly.
+apk, ask = pqbox.sign_keygen("pqbox-paranoid")
+sig = pqbox.sign(ask, b"archive", allow_suites=["pqbox-paranoid"])
+assert pqbox.verify(apk, b"archive", sig, allow_suites=["pqbox-paranoid"])
 
 key = pqbox.generate_key()
 ct = pqbox.encrypt(key, b"data", aad=b"header")
@@ -175,10 +208,16 @@ const sig = sign(signer.secretKey, msg);
 console.log(verify(signer.publicKey, msg, sig)); // true
 
 console.log(blake3(msg));
+
+// Suites other than pqbox-max are read only when allowed explicitly.
+const legacy = kemKeygen("xwing");
+const box2 = seal(legacy.publicKey, msg, { allowSuites: ["xwing"] });
+open(legacy.secretKey, box2, { allowSuites: ["xwing"] });
 ```
 
 Errors are thrown as `PqboxError` (in Python, raised as `pqbox.PqboxError`, a `ValueError`). They
-carry a stable `code` such as `Decrypt`, `BadSignature`, `SuiteMismatch` or `UnsupportedVersion`.
+carry a stable `code` such as `Decrypt`, `BadSignature`, `SuiteMismatch`, `SuiteNotAllowed` or
+`UnsupportedVersion`.
 
 ### CLI
 
@@ -187,9 +226,13 @@ pqbox keygen kem -o alice                     # alice.pub, alice.sec (0600), sui
 pqbox seal --to alice.pub -i secret.txt -o secret.box
 pqbox open --key alice.sec -i secret.box
 
-pqbox keygen sign --suite pqbox-paranoid -o release
+pqbox keygen sign -o release
 pqbox sign --key release.sec -i dist.tar -o dist.tar.sig
 pqbox verify --key release.pub --sig dist.tar.sig -i dist.tar   # exit 0 if valid, 1 if not
+
+# Other suites must be allowed when their objects are read (paranoid needs `--features paranoid`).
+pqbox keygen kem --suite xwing -o legacy
+pqbox seal --allow-suite xwing --to legacy.pub -i secret.txt -o secret.box
 
 pqbox hash --alg blake3 -i dist.tar
 pqbox info alice.pub
@@ -245,6 +288,10 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
   more expensive hashes from a trusted source, raise the limits explicitly:
   `verify_password_with_limits` in Rust, `max_m_cost`/`max_t_cost`/`max_p_cost` in Python,
   `{ maxMCost, maxTCost, maxPCost }` in JavaScript.
+- **AES-256-GCM nonce limit.** `encrypt` draws a random nonce per message. AES-256-GCM's nonce is
+  96 bits, so encrypt at most about 2^32 messages under one key (NIST SP 800-38D) and rotate it
+  after that. XChaCha20-Poly1305, the default, has a 192-bit nonce and no practical limit: prefer
+  it for long-lived keys. Sealed boxes use XChaCha20-Poly1305 with a fresh key each time.
 - Sealed boxes are anonymous; they do not authenticate the sender. Sign the plaintext if the
   recipient needs to know who sent it.
 - Read [THREAT_MODEL.md](THREAT_MODEL.md) for what is and is not protected, and

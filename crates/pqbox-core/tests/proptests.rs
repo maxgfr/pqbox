@@ -1,7 +1,9 @@
 //! Property-based tests: round trips hold and parsers never panic on arbitrary input.
 
 use pqbox::aead::{self, Algorithm};
-use pqbox::{Suite, format, kdf, kem, seal, sign};
+use pqbox::{Suite, SuitePolicy, format, kdf, kem, seal, sign};
+
+const ALL: SuitePolicy = SuitePolicy::ALL;
 use proptest::prelude::*;
 use rand_core::UnwrapErr;
 use std::sync::OnceLock;
@@ -40,7 +42,7 @@ proptest! {
     fn seal_round_trips(msg in proptest::collection::vec(any::<u8>(), 0..2048), i in 0usize..2) {
         let sk = kem_key(i);
         let sealed = seal::seal(sk.public_key(), &msg, &mut rng()).unwrap();
-        prop_assert_eq!(&*seal::open(sk, &sealed).unwrap(), &msg);
+        prop_assert_eq!(&*seal::open_with_policy(sk, &sealed, ALL).unwrap(), &msg);
     }
 
     #[test]
@@ -49,7 +51,7 @@ proptest! {
         let mut sealed = seal::seal(sk.public_key(), &msg, &mut rng()).unwrap();
         let i = pos % sealed.len();
         sealed[i] ^= 1 << bit;
-        prop_assert!(seal::open(sk, &sealed).is_err());
+        prop_assert!(seal::open_with_policy(sk, &sealed, ALL).is_err());
     }
 
     #[test]
@@ -79,14 +81,14 @@ proptest! {
     #[test]
     fn parsers_never_panic(data in proptest::collection::vec(any::<u8>(), 0..4096)) {
         let _ = format::parse(&data);
-        let _ = kem::PublicKey::from_bytes(&data);
-        let _ = kem::SecretKey::from_bytes(&data);
-        let _ = kem::Ciphertext::from_bytes(&data);
-        let _ = sign::PublicKey::from_bytes(&data);
-        let _ = sign::SecretKey::from_bytes(&data);
-        let _ = sign::Signature::from_bytes(&data);
-        let _ = seal::open(kem_key(0), &data);
-        let _ = seal::open(kem_key(1), &data);
+        let _ = kem::PublicKey::from_bytes_with_policy(&data, ALL);
+        let _ = kem::SecretKey::from_bytes_with_policy(&data, ALL);
+        let _ = kem::Ciphertext::from_bytes_with_policy(&data, ALL);
+        let _ = sign::PublicKey::from_bytes_with_policy(&data, ALL);
+        let _ = sign::SecretKey::from_bytes_with_policy(&data, ALL);
+        let _ = sign::Signature::from_bytes_with_policy(&data, ALL);
+        let _ = seal::open_with_policy(kem_key(0), &data, ALL);
+        let _ = seal::open_with_policy(kem_key(1), &data, ALL);
         let _ = aead::decrypt(&[0u8; 32], &data, b"");
     }
 
@@ -96,11 +98,11 @@ proptest! {
         data.push(kind);
         data.push(suite);
         data.extend_from_slice(&body);
-        let _ = kem::PublicKey::from_bytes(&data);
-        let _ = sign::PublicKey::from_bytes(&data);
-        let _ = sign::Signature::from_bytes(&data);
-        let _ = seal::open(kem_key(0), &data);
-        let _ = seal::open(kem_key(1), &data);
+        let _ = kem::PublicKey::from_bytes_with_policy(&data, ALL);
+        let _ = sign::PublicKey::from_bytes_with_policy(&data, ALL);
+        let _ = sign::Signature::from_bytes_with_policy(&data, ALL);
+        let _ = seal::open_with_policy(kem_key(0), &data, ALL);
+        let _ = seal::open_with_policy(kem_key(1), &data, ALL);
         let _ = aead::decrypt(&[0u8; 32], &data, b"");
     }
 }

@@ -33,11 +33,21 @@ subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.1", features = ["derive"] }
 rand_core = "=0.10.1"
 thiserror = "2.0.21"
-slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"] }
-classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"] }
+classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"], optional = true }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false }
+rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
+
+[features]
+default = []
+# The pqbox-paranoid suite: Classic McEliece 8192128 and SLH-DSA-SHAKE-256s (a release candidate,
+# experimental). Off by default, so the default build carries neither crate; parsers and openers
+# also refuse paranoid objects unless a SuitePolicy allows them.
+paranoid = ["dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dev-dependencies]
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }

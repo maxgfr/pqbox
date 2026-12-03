@@ -30,7 +30,21 @@ assert pqbox.password_verify("correct horse battery staple", phc)
 ```
 
 Suites: `"xwing"` (compat only), `"pqbox-max"` (default), `"pqbox-paranoid"` (adds Classic McEliece
-and SLH-DSA; large keys). Errors raise `pqbox.PqboxError` (a `ValueError`) with a `code` attribute.
+and SLH-DSA; large keys; experimental, because `slh-dsa` is a release candidate). Errors raise
+`pqbox.PqboxError` (a `ValueError`) with a `code` attribute.
+
+The functions that read keys, ciphertexts, signatures or sealed boxes accept `"pqbox-max"` objects
+only. Other suites must be allowed explicitly, or they raise `PqboxError` with code
+`"SuiteNotAllowed"`:
+
+```python
+pk, sk = pqbox.kem_keygen("xwing")
+box = pqbox.seal(pk, b"hi", allow_suites=["xwing"])
+assert pqbox.open(sk, box, allow_suites=["xwing"]) == b"hi"
+```
+
+`encrypt` defaults to XChaCha20-Poly1305 (192-bit random nonce). With `algorithm="aes256gcm"` the
+random nonce is 96 bits: encrypt at most about 2**32 messages under one key, then rotate it.
 
 See the [main README](https://github.com/maxgfr/pqbox#readme) for the algorithms, the wire format
 and the security notes.

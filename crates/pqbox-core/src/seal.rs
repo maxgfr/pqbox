@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use crate::aead::{self, Algorithm, TAG_LEN, XCHACHA_NONCE_LEN};
 use crate::format::{self, HEADER_LEN, Header, Kind, VERSION_2};
 use crate::kem::{self, Ciphertext, PublicKey, SecretKey, SharedSecret};
-use crate::{Error, Result, Rng, Suite};
+use crate::{Error, Result, Rng, Suite, SuitePolicy};
 
 /// HKDF info label.
 pub const INFO: &[u8] = b"pqbox/v1/seal";
@@ -54,17 +54,28 @@ pub fn seal<R: Rng + ?Sized>(recipient: &PublicKey, plaintext: &[u8], rng: &mut 
     Ok([&header[..], ct.as_raw(), &nonce, &body].concat())
 }
 
-/// Opens a box sealed to `recipient`'s public key. The plaintext is zeroized when dropped.
+/// Opens a box sealed to `recipient`'s public key, accepting only boxes of the
+/// [`SuitePolicy::DEFAULT`] suites (`pqbox-max`). The plaintext is zeroized when dropped.
 ///
 /// # Errors
-/// Header errors, [`Error::SuiteMismatch`] for a box of another suite, [`Error::InvalidLength`],
+/// Header errors, [`Error::SuiteNotAllowed`] for a box of a suite the policy refuses,
+/// [`Error::SuiteMismatch`] for a box of another suite than the key's, [`Error::InvalidLength`],
 /// or [`Error::Decrypt`] for a tampered box or a box sealed to another key.
 pub fn open(recipient: &SecretKey, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    open_with_policy(recipient, sealed, SuitePolicy::DEFAULT)
+}
+
+/// [`open`] for boxes of the suites `policy` allows (for example
+/// `SuitePolicy::DEFAULT.allow(Suite::XWing)`).
+///
+/// # Errors
+/// As [`open`].
+pub fn open_with_policy(recipient: &SecretKey, sealed: &[u8], policy: SuitePolicy) -> Result<Zeroizing<Vec<u8>>> {
     let (h, body) = format::expect(sealed, Kind::SealedBox)?;
     if h.version != VERSION_2 {
         return Err(Error::UnsupportedVersion(h.version));
     }
-    let suite = Suite::from_id(h.suite)?;
+    let suite = policy.suite_from_id(h.suite)?;
     if suite != recipient.suite() {
         return Err(Error::SuiteMismatch {
             expected: recipient.suite().name(),
@@ -97,7 +108,10 @@ mod tests {
                 let msg = vec![0x5a; len];
                 let sealed = seal(sk.public_key(), &msg, &mut rng).unwrap();
                 assert_eq!(sealed.len(), msg.len() + overhead(suite));
-                assert_eq!(*open(&sk, &sealed).unwrap(), msg);
+                assert_eq!(*open_with_policy(&sk, &sealed, SuitePolicy::ALL).unwrap(), msg);
+                if suite != Suite::Max {
+                    assert_eq!(open(&sk, &sealed), Err(Error::SuiteNotAllowed(suite.name())));
+                }
             }
         }
     }

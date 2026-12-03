@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Interop helper: the pqbox Python bindings behind a small CLI that reads and writes raw
-(serialized) files. Used by scripts/interop.sh."""
+(serialized) files. Used by scripts/interop.sh. PQBOX_ALLOW_SUITES (comma-separated) lists the
+suites accepted besides pqbox-max."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -30,6 +32,7 @@ def main() -> int:
 
     a = parser.parse_args()
     read = lambda p: Path(p).read_bytes()  # noqa: E731
+    allow = [s for s in os.environ.get("PQBOX_ALLOW_SUITES", "").split(",") if s]
 
     if a.cmd == "keygen":
         gen = pqbox.kem_keygen if a.kind == "kem" else pqbox.sign_keygen
@@ -37,14 +40,14 @@ def main() -> int:
         Path(a.prefix + ".pub").write_bytes(pk)
         Path(a.prefix + ".sec").write_bytes(sk)
     elif a.cmd == "seal":
-        Path(a.output).write_bytes(pqbox.seal(read(a.pub), read(a.input)))
+        Path(a.output).write_bytes(pqbox.seal(read(a.pub), read(a.input), allow_suites=allow))
     elif a.cmd == "open":
-        Path(a.output).write_bytes(pqbox.open(read(a.sec), read(a.input)))
+        Path(a.output).write_bytes(pqbox.open(read(a.sec), read(a.input), allow_suites=allow))
     elif a.cmd == "sign":
-        Path(a.output).write_bytes(pqbox.sign(read(a.sec), read(a.input)))
+        Path(a.output).write_bytes(pqbox.sign(read(a.sec), read(a.input), allow_suites=allow))
     elif a.cmd == "verify":
         try:
-            ok = pqbox.verify(read(a.pub), read(a.input), read(a.sig))
+            ok = pqbox.verify(read(a.pub), read(a.input), read(a.sig), allow_suites=allow)
         except pqbox.PqboxError as e:
             print(e, file=sys.stderr)
             return 1

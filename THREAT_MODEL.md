@@ -62,6 +62,10 @@ McEliece retries until it finds a usable key. In WebAssembly under Node 24, the 
 generation took 6.5 to 11.6 s. Symmetric primitives on 64 KiB:
 XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, BLAKE3 26 µs.
 
+`pqbox-paranoid` is **experimental**: its SLH-DSA half comes from `slh-dsa` 0.2.0-rc.5, a release
+candidate. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
+Python wheels and the npm package include it.
+
 **When to use `pqbox-paranoid`:**
 
 - long-term archives, backups and secrets that must stay confidential for decades;
@@ -95,7 +99,11 @@ For everything else, use `pqbox-max`.
 - **Downgrade and cross-suite confusion:**
   - every object carries its suite;
   - keys refuse objects of another suite (`SuiteMismatch`);
-  - relabeling an object's suite makes it fail to parse.
+  - relabeling an object's suite makes it fail to parse;
+  - parsers and `open` accept `pqbox-max` only unless the caller allows another suite explicitly
+    (`SuitePolicy` in Rust, `allow_suites` in Python, `allowSuites` in JavaScript, `--allow-suite`
+    in the CLI), so an attacker who supplies a key or an object cannot move the caller onto the
+    `xwing` compat suite (`SuiteNotAllowed`).
 - **Untrusted input:**
   - parsers check exact lengths;
   - they reject low-order X25519 points, small-order Ed25519 keys, off-curve or identity P-384
@@ -159,6 +167,10 @@ For everything else, use `pqbox-max`.
   new temporary file in the target directory, created with mode 0600, flushed to disk and then
   renamed over the target, so it never exists with wider permissions, even when it replaces a
   world-readable file. The rest is up to you.
+- **AES-256-GCM nonces.** `encrypt` draws a random 96-bit nonce for AES-256-GCM: past about 2^32
+  messages under one key, the chance of a nonce collision (which leaks the XOR of two plaintexts
+  and the authentication key) exceeds NIST's 2^-32 bound. Rotate AES-GCM keys before that, or use
+  XChaCha20-Poly1305 (the default, 192-bit nonce).
 - **Metadata.** Object sizes reveal the suite and roughly the plaintext length; pqbox does no
   padding.
 - **Password hashing** slows down brute force but does not save weak passwords. Verifying a PHC

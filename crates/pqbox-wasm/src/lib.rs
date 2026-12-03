@@ -13,7 +13,7 @@
 
 use getrandom::SysRng;
 use js_sys::{Object, Reflect, Uint8Array};
-use pqbox::{Error, Suite, aead, kdf, kem, password};
+use pqbox::{Error, Suite, SuitePolicy, aead, kdf, kem, password};
 use pqbox::{hash as hashes, seal as sealed_box, sign as signatures};
 use rand_core::UnwrapErr;
 use wasm_bindgen::prelude::*;
@@ -43,6 +43,14 @@ fn suite(name: &str) -> Result<Suite, JsError> {
     Suite::from_name(name).map_err(err)
 }
 
+/// The suite policy of a parse or open call: `pqbox-max`, plus the suites named in
+/// `allow_suites`.
+fn policy(allow_suites: &[String]) -> Result<SuitePolicy, JsError> {
+    SuitePolicy::DEFAULT
+        .allow_names(allow_suites.iter().map(String::as_str))
+        .map_err(err)
+}
+
 fn pair(a_name: &str, a: &[u8], b_name: &str, b: &[u8]) -> Result<Object, JsError> {
     let o = Object::new();
     Reflect::set(&o, &JsValue::from_str(a_name), &Uint8Array::from(a).into())
@@ -64,6 +72,13 @@ pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// The suites compiled into this build, by name.
+#[wasm_bindgen]
+#[must_use]
+pub fn suites() -> Vec<String> {
+    Suite::ALL.iter().map(|s| s.name().to_string()).collect()
+}
+
 /// Generates a KEM key pair: `{ publicKey, secretKey }`.
 ///
 /// # Errors
@@ -77,10 +92,10 @@ pub fn kem_keygen(suite_name: &str) -> Result<Object, JsError> {
 /// Encapsulates to a public key: `{ ciphertext, sharedSecret }`.
 ///
 /// # Errors
-/// Parse errors of the public key.
+/// Parse errors of the public key, `SuiteNotAllowed`.
 #[wasm_bindgen(js_name = kemEncapsulate)]
-pub fn kem_encapsulate(public_key: &[u8]) -> Result<Object, JsError> {
-    let pk = kem::PublicKey::from_bytes(public_key).map_err(err)?;
+pub fn kem_encapsulate(public_key: &[u8], allow_suites: Vec<String>) -> Result<Object, JsError> {
+    let pk = kem::PublicKey::from_bytes_with_policy(public_key, policy(&allow_suites)?).map_err(err)?;
     let (ct, ss) = pk.encapsulate(&mut rng()).map_err(err)?;
     pair("ciphertext", &ct.to_bytes(), "sharedSecret", ss.as_bytes())
 }
@@ -88,12 +103,17 @@ pub fn kem_encapsulate(public_key: &[u8]) -> Result<Object, JsError> {
 /// Decapsulates a ciphertext into the 32-byte shared secret.
 ///
 /// # Errors
-/// Parse errors, `SuiteMismatch` or `Decrypt`.
+/// Parse errors, `SuiteNotAllowed`, `SuiteMismatch` or `Decrypt`.
 #[wasm_bindgen(js_name = kemDecapsulate)]
-pub fn kem_decapsulate(secret_key: Vec<u8>, ciphertext: &[u8]) -> Result<Uint8Array, JsError> {
+pub fn kem_decapsulate(
+    secret_key: Vec<u8>,
+    ciphertext: &[u8],
+    allow_suites: Vec<String>,
+) -> Result<Uint8Array, JsError> {
     let secret_key = Zeroizing::new(secret_key);
-    let sk = kem::SecretKey::from_bytes(&secret_key).map_err(err)?;
-    let ct = kem::Ciphertext::from_bytes(ciphertext).map_err(err)?;
+    let policy = policy(&allow_suites)?;
+    let sk = kem::SecretKey::from_bytes_with_policy(&secret_key, policy).map_err(err)?;
+    let ct = kem::Ciphertext::from_bytes_with_policy(ciphertext, policy).map_err(err)?;
     Ok(js_bytes(sk.decapsulate(&ct).map_err(err)?.as_bytes()))
 }
 
@@ -110,22 +130,23 @@ pub fn sign_keygen(suite_name: &str) -> Result<Object, JsError> {
 /// Signs a message.
 ///
 /// # Errors
-/// Parse errors of the secret key.
+/// Parse errors of the secret key, `SuiteNotAllowed`.
 #[wasm_bindgen(js_name = sign)]
-pub fn sign_message(secret_key: Vec<u8>, message: &[u8]) -> Result<Vec<u8>, JsError> {
+pub fn sign_message(secret_key: Vec<u8>, message: &[u8], allow_suites: Vec<String>) -> Result<Vec<u8>, JsError> {
     let secret_key = Zeroizing::new(secret_key);
-    let sk = signatures::SecretKey::from_bytes(&secret_key).map_err(err)?;
+    let sk = signatures::SecretKey::from_bytes_with_policy(&secret_key, policy(&allow_suites)?).map_err(err)?;
     Ok(sk.sign(message, &mut rng()).map_err(err)?.to_bytes())
 }
 
 /// Verifies a signature: `false` when it does not verify, an error for malformed input.
 ///
 /// # Errors
-/// Parse errors and `SuiteMismatch`.
+/// Parse errors, `SuiteNotAllowed` and `SuiteMismatch`.
 #[wasm_bindgen]
-pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, JsError> {
-    let pk = signatures::PublicKey::from_bytes(public_key).map_err(err)?;
-    let sig = signatures::Signature::from_bytes(signature).map_err(err)?;
+pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8], allow_suites: Vec<String>) -> Result<bool, JsError> {
+    let policy = policy(&allow_suites)?;
+    let pk = signatures::PublicKey::from_bytes_with_policy(public_key, policy).map_err(err)?;
+    let sig = signatures::Signature::from_bytes_with_policy(signature, policy).map_err(err)?;
     match pk.verify(message, &sig) {
         Ok(()) => Ok(true),
         Err(Error::BadSignature) => Ok(false),
@@ -136,23 +157,26 @@ pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<boo
 /// Seals a message to a KEM public key.
 ///
 /// # Errors
-/// Parse errors of the public key.
+/// Parse errors of the public key, `SuiteNotAllowed`.
 #[wasm_bindgen(js_name = seal)]
-pub fn seal_box(public_key: &[u8], plaintext: Vec<u8>) -> Result<Vec<u8>, JsError> {
+pub fn seal_box(public_key: &[u8], plaintext: Vec<u8>, allow_suites: Vec<String>) -> Result<Vec<u8>, JsError> {
     let plaintext = Zeroizing::new(plaintext);
-    let pk = kem::PublicKey::from_bytes(public_key).map_err(err)?;
+    let pk = kem::PublicKey::from_bytes_with_policy(public_key, policy(&allow_suites)?).map_err(err)?;
     sealed_box::seal(&pk, &plaintext, &mut rng()).map_err(err)
 }
 
 /// Opens a sealed box.
 ///
 /// # Errors
-/// Parse errors, `SuiteMismatch` or `Decrypt`.
+/// Parse errors, `SuiteNotAllowed`, `SuiteMismatch` or `Decrypt`.
 #[wasm_bindgen]
-pub fn open(secret_key: Vec<u8>, sealed: &[u8]) -> Result<Uint8Array, JsError> {
+pub fn open(secret_key: Vec<u8>, sealed: &[u8], allow_suites: Vec<String>) -> Result<Uint8Array, JsError> {
     let secret_key = Zeroizing::new(secret_key);
-    let sk = kem::SecretKey::from_bytes(&secret_key).map_err(err)?;
-    Ok(js_bytes(&sealed_box::open(&sk, sealed).map_err(err)?))
+    let policy = policy(&allow_suites)?;
+    let sk = kem::SecretKey::from_bytes_with_policy(&secret_key, policy).map_err(err)?;
+    Ok(js_bytes(
+        &sealed_box::open_with_policy(&sk, sealed, policy).map_err(err)?,
+    ))
 }
 
 /// A fresh random 32-byte AEAD key.

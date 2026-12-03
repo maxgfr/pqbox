@@ -37,7 +37,7 @@ use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, TryDecapsulate};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::format::{self, Kind, VERSION_2, fields};
-use crate::{Error, Result, Rng, Suite};
+use crate::{Error, Result, Rng, Suite, SuitePolicy};
 
 /// Shared secret length (all suites).
 pub const SHARED_SECRET_LEN: usize = 32;
@@ -52,11 +52,17 @@ pub const P384_POINT_LEN: usize = 97;
 /// P-384 scalar length.
 pub const P384_SCALAR_LEN: usize = 48;
 /// Classic McEliece 8192128 public key length.
-pub const MCELIECE_PK_LEN: usize = classic_mceliece_rust::CRYPTO_PUBLICKEYBYTES;
+pub const MCELIECE_PK_LEN: usize = 1_357_824;
 /// Classic McEliece 8192128 secret key length.
-pub const MCELIECE_SK_LEN: usize = classic_mceliece_rust::CRYPTO_SECRETKEYBYTES;
+pub const MCELIECE_SK_LEN: usize = 14_120;
 /// Classic McEliece 8192128 ciphertext length.
-pub const MCELIECE_CT_LEN: usize = classic_mceliece_rust::CRYPTO_CIPHERTEXTBYTES;
+pub const MCELIECE_CT_LEN: usize = 208;
+#[cfg(feature = "paranoid")]
+const _: () = assert!(
+    MCELIECE_PK_LEN == classic_mceliece_rust::CRYPTO_PUBLICKEYBYTES
+        && MCELIECE_SK_LEN == classic_mceliece_rust::CRYPTO_SECRETKEYBYTES
+        && MCELIECE_CT_LEN == classic_mceliece_rust::CRYPTO_CIPHERTEXTBYTES
+);
 /// Public key fingerprint length (SHA3-256), as bound in a `pqbox-paranoid` secret key.
 pub const FINGERPRINT_LEN: usize = 32;
 /// Combiner label of `pqbox-max`.
@@ -70,6 +76,7 @@ pub fn public_key_len(suite: Suite) -> usize {
     match suite {
         Suite::XWing => x_wing::ENCAPSULATION_KEY_SIZE,
         Suite::Max => MLKEM1024_EK_LEN + P384_POINT_LEN,
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_EK_LEN + MCELIECE_PK_LEN + P384_POINT_LEN,
     }
 }
@@ -80,6 +87,7 @@ pub fn secret_key_len(suite: Suite) -> usize {
     match suite {
         Suite::XWing => x_wing::DECAPSULATION_KEY_SIZE,
         Suite::Max => MLKEM_SEED_LEN + P384_SCALAR_LEN,
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN + FINGERPRINT_LEN,
     }
 }
@@ -90,6 +98,7 @@ pub fn ciphertext_len(suite: Suite) -> usize {
     match suite {
         Suite::XWing => x_wing::CIPHERTEXT_SIZE,
         Suite::Max => MLKEM1024_CT_LEN + P384_POINT_LEN,
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_CT_LEN + MCELIECE_CT_LEN + P384_POINT_LEN,
     }
 }
@@ -142,6 +151,7 @@ enum PkInner {
         ml: Box<MlEk>,
         ec: p384::PublicKey,
     },
+    #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlEk>,
         mce: Box<[u8; MCELIECE_PK_LEN]>,
@@ -193,6 +203,7 @@ fn p384_encode(pk: &p384::PublicKey) -> Vec<u8> {
     pk.to_sec1_point(false).as_bytes().to_vec()
 }
 
+#[cfg(feature = "paranoid")]
 fn boxed_array<const N: usize>(raw: &[u8], what: &'static str) -> Result<Box<[u8; N]>> {
     raw.to_vec()
         .into_boxed_slice()
@@ -223,6 +234,7 @@ impl PublicKey {
                     ec: p384_point(ec)?,
                 }
             }
+            #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
                 let [ml, mce, ec] = fields(
                     raw,
@@ -267,13 +279,22 @@ impl PublicKey {
         format::encode(Kind::KemPublicKey, self.suite.id(), &[&self.raw])
     }
 
-    /// Parses a serialized public key.
+    /// Parses a serialized public key, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized public key whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::KemPublicKey)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -310,6 +331,7 @@ impl PublicKey {
                     ss,
                 ))
             }
+            #[cfg(feature = "paranoid")]
             PkInner::Paranoid { ml, mce, ec } => {
                 let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
                 let ss_m = Zeroizing::new(ss_m);
@@ -359,6 +381,7 @@ fn combine_max(ss_m: &[u8], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> Shared
     SharedSecret(Zeroizing::new(ss))
 }
 
+#[cfg(feature = "paranoid")]
 fn combine_paranoid(
     ss_m: &[u8],
     ss_c: &[u8],
@@ -428,13 +451,22 @@ impl Ciphertext {
         format::encode(Kind::KemCiphertext, self.suite.id(), &[&self.raw])
     }
 
-    /// Parses a serialized ciphertext.
+    /// Parses a serialized ciphertext, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`] or [`Error::InvalidLength`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`] or [`Error::InvalidLength`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized ciphertext whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`] or [`Error::InvalidLength`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::KemCiphertext)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -446,6 +478,7 @@ enum SkInner {
         ml: Box<MlDk>,
         ec: p384::SecretKey,
     },
+    #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlDk>,
         mce: classic_mceliece_rust::SecretKey<'static>,
@@ -472,8 +505,10 @@ impl core::fmt::Debug for SecretKey {
 
 /// Adapts this crate's `rand_core` 0.10 RNG to the `rand_core` 0.6 traits that
 /// `classic-mceliece-rust` expects. No randomness is transformed.
+#[cfg(feature = "paranoid")]
 struct Rng06<'a, R: ?Sized>(&'a mut R);
 
+#[cfg(feature = "paranoid")]
 impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
     fn next_u32(&mut self) -> u32 {
         rand_core::Rng::next_u32(self.0)
@@ -489,6 +524,7 @@ impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
         Ok(())
     }
 }
+#[cfg(feature = "paranoid")]
 impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
 
 fn mlkem_dk(seed: &[u8]) -> Result<Box<MlDk>> {
@@ -525,6 +561,7 @@ impl SecretKey {
                 let raw = Zeroizing::new([&seed[..], &ec_bytes[..]].concat());
                 Self::from_raw(suite, &raw)
             }
+            #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
@@ -557,7 +594,7 @@ impl SecretKey {
     /// [`Error::InvalidLength`] or [`Error::InvalidKey`] (for `pqbox-paranoid`, also when the
     /// public key fingerprint bound in the secret key does not match its components).
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
-        let (inner, public_raw, bound_fingerprint) = match suite {
+        let (inner, public_raw, bound_fingerprint): (SkInner, Vec<u8>, Option<&[u8]>) = match suite {
             Suite::XWing => {
                 let seed: Zeroizing<[u8; 32]> =
                     Zeroizing::new(raw.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
@@ -572,6 +609,7 @@ impl SecretKey {
                 let pk = [mlkem_ek_bytes(&ml), p384_encode(&ec.public_key())].concat();
                 (SkInner::Max { ml, ec }, pk, None)
             }
+            #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
                 let [seed, mce_secret, ec, mce_public, bound] = fields(
                     raw,
@@ -631,13 +669,22 @@ impl SecretKey {
         Zeroizing::new(format::encode(Kind::KemSecretKey, self.suite().id(), &[&self.secret]))
     }
 
-    /// Parses a serialized secret key.
+    /// Parses a serialized secret key, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized secret key whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::KemSecretKey)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -671,6 +718,7 @@ impl SecretKey {
                 let pk_x = p384_encode(&ec.public_key());
                 Ok(combine_max(&ss_m, &ss_x, ct_x, &pk_x))
             }
+            #[cfg(feature = "paranoid")]
             SkInner::Paranoid { ml, mce, ec } => {
                 let [ct_m, ct_c, ct_x] = fields(
                     &ct.raw,
@@ -707,8 +755,8 @@ mod tests {
     use super::*;
     use crate::test_util::rng;
 
-    fn suites() -> [Suite; 3] {
-        Suite::ALL
+    fn suites() -> impl Iterator<Item = Suite> {
+        Suite::ALL.into_iter()
     }
 
     #[test]
@@ -721,11 +769,27 @@ mod tests {
             let (ct, ss) = sk.public_key().encapsulate(&mut rng).unwrap();
             assert_eq!(ct.as_raw().len(), ciphertext_len(suite));
             assert_eq!(sk.decapsulate(&ct).unwrap(), ss);
-            let sk2 = SecretKey::from_bytes(&sk.to_bytes()).unwrap();
+            let all = SuitePolicy::ALL;
+            let sk2 = SecretKey::from_bytes_with_policy(&sk.to_bytes(), all).unwrap();
             assert_eq!(sk2.public_key(), sk.public_key());
-            let pk = PublicKey::from_bytes(&sk.public_key().to_bytes()).unwrap();
+            let pk = PublicKey::from_bytes_with_policy(&sk.public_key().to_bytes(), all).unwrap();
             assert_eq!(&pk, sk.public_key());
-            assert_eq!(Ciphertext::from_bytes(&ct.to_bytes()).unwrap(), ct);
+            assert_eq!(Ciphertext::from_bytes_with_policy(&ct.to_bytes(), all).unwrap(), ct);
+            // The default policy accepts pqbox-max only.
+            let default = PublicKey::from_bytes(&sk.public_key().to_bytes());
+            if suite == Suite::Max {
+                assert_eq!(default.unwrap(), pk);
+            } else {
+                assert_eq!(default.unwrap_err(), Error::SuiteNotAllowed(suite.name()));
+                assert_eq!(
+                    SecretKey::from_bytes(&sk.to_bytes()).unwrap_err(),
+                    Error::SuiteNotAllowed(suite.name())
+                );
+                assert_eq!(
+                    Ciphertext::from_bytes(&ct.to_bytes()).unwrap_err(),
+                    Error::SuiteNotAllowed(suite.name())
+                );
+            }
         }
     }
 
@@ -751,7 +815,7 @@ mod tests {
         let mut relabeled = m.public_key().to_bytes();
         relabeled[5] = Suite::XWing.id();
         assert_eq!(
-            PublicKey::from_bytes(&relabeled),
+            PublicKey::from_bytes_with_policy(&relabeled, SuitePolicy::ALL),
             Err(Error::InvalidLength("KEM public key"))
         );
     }
@@ -759,6 +823,7 @@ mod tests {
     /// Regression: the McEliece public key embedded in a `pqbox-paranoid` secret key was not
     /// checked, so a key carrying another key pair's McEliece public key parsed fine and then
     /// could not open anything sealed to its own public key.
+    #[cfg(feature = "paranoid")]
     #[test]
     fn paranoid_secret_key_binds_its_public_key() {
         let mut rng = rng();
@@ -823,6 +888,7 @@ mod tests {
         assert_zod::<MlDk>();
         assert_zod::<p384::SecretKey>();
         assert_zod::<x_wing::DecapsulationKey>();
+        #[cfg(feature = "paranoid")]
         assert_zod::<classic_mceliece_rust::SecretKey<'static>>();
     }
 }

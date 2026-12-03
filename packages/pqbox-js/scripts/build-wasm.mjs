@@ -22,7 +22,8 @@ if (pinned && cli !== pinned) {
   process.exit(1);
 }
 
-run("cargo", ["build", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm"]);
+// The npm package ships every suite, pqbox-paranoid included (about 67 KB of the module).
+run("cargo", ["build", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--features", "paranoid"]);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 run("wasm-bindgen", [

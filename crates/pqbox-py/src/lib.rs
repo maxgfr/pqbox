@@ -2,7 +2,7 @@
 //! ciphertexts, signatures and sealed boxes carry the `PQB` header.
 #![forbid(unsafe_code)]
 
-use pqbox::{Error, Suite, aead, hash, kdf, kem, password, sign};
+use pqbox::{Error, Suite, SuitePolicy, aead, hash, kdf, kem, password, sign};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -57,6 +57,14 @@ fn suite(name: &str) -> PyResult<Suite> {
     Suite::from_name(name).map_err(err)
 }
 
+/// The suite policy of a parse or open call: `pqbox-max`, plus the suites named in
+/// `allow_suites`.
+fn policy(allow_suites: Option<Vec<String>>) -> PyResult<SuitePolicy> {
+    SuitePolicy::DEFAULT
+        .allow_names(allow_suites.iter().flatten().map(String::as_str))
+        .map_err(err)
+}
+
 /// A password given as `bytes` or `str` (encoded as UTF-8).
 #[derive(FromPyObject)]
 enum Password {
@@ -88,11 +96,16 @@ fn kem_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyBytes
 }
 
 #[pyfunction]
-fn kem_encapsulate<'py>(py: Python<'py>, public_key: &[u8]) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
-    let pk = public_key.to_vec();
+#[pyo3(signature = (public_key, *, allow_suites = None))]
+fn kem_encapsulate<'py>(
+    py: Python<'py>,
+    public_key: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    let (pk, policy) = (public_key.to_vec(), policy(allow_suites)?);
     let (ct, ss) = py
         .detach(|| {
-            let pk = kem::PublicKey::from_bytes(&pk)?;
+            let pk = kem::PublicKey::from_bytes_with_policy(&pk, policy)?;
             let (ct, ss) = pk.encapsulate(&mut rng())?;
             Ok::<_, Error>((ct.to_bytes(), ss))
         })
@@ -101,12 +114,18 @@ fn kem_encapsulate<'py>(py: Python<'py>, public_key: &[u8]) -> PyResult<(Bound<'
 }
 
 #[pyfunction]
-fn kem_decapsulate<'py>(py: Python<'py>, secret_key: &[u8], ciphertext: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, ct) = (secret(secret_key), ciphertext.to_vec());
+#[pyo3(signature = (secret_key, ciphertext, *, allow_suites = None))]
+fn kem_decapsulate<'py>(
+    py: Python<'py>,
+    secret_key: &[u8],
+    ciphertext: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let (sk, ct, policy) = (secret(secret_key), ciphertext.to_vec(), policy(allow_suites)?);
     let ss = py
         .detach(|| {
-            let sk = kem::SecretKey::from_bytes(&sk)?;
-            sk.decapsulate(&kem::Ciphertext::from_bytes(&ct)?)
+            let sk = kem::SecretKey::from_bytes_with_policy(&sk, policy)?;
+            sk.decapsulate(&kem::Ciphertext::from_bytes_with_policy(&ct, policy)?)
         })
         .map_err(err)?;
     Ok(bytes(py, ss.as_bytes()))
@@ -126,20 +145,34 @@ fn sign_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyByte
 }
 
 #[pyfunction(name = "sign")]
-fn sign_message<'py>(py: Python<'py>, secret_key: &[u8], message: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, msg) = (secret(secret_key), message.to_vec());
+#[pyo3(signature = (secret_key, message, *, allow_suites = None))]
+fn sign_message<'py>(
+    py: Python<'py>,
+    secret_key: &[u8],
+    message: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let (sk, msg, policy) = (secret(secret_key), message.to_vec(), policy(allow_suites)?);
     let sig = py
-        .detach(|| sign::SecretKey::from_bytes(&sk)?.sign(&msg, &mut rng()))
+        .detach(|| sign::SecretKey::from_bytes_with_policy(&sk, policy)?.sign(&msg, &mut rng()))
         .map_err(err)?;
     Ok(bytes(py, &sig.to_bytes()))
 }
 
 #[pyfunction]
-fn verify(py: Python<'_>, public_key: &[u8], message: &[u8], signature: &[u8]) -> PyResult<bool> {
+#[pyo3(signature = (public_key, message, signature, *, allow_suites = None))]
+fn verify(
+    py: Python<'_>,
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<bool> {
     let (pk, msg, sig) = (public_key.to_vec(), message.to_vec(), signature.to_vec());
+    let policy = policy(allow_suites)?;
     let res = py.detach(|| {
-        let pk = sign::PublicKey::from_bytes(&pk)?;
-        pk.verify(&msg, &sign::Signature::from_bytes(&sig)?)
+        let pk = sign::PublicKey::from_bytes_with_policy(&pk, policy)?;
+        pk.verify(&msg, &sign::Signature::from_bytes_with_policy(&sig, policy)?)
     });
     match res {
         Ok(()) => Ok(true),
@@ -149,19 +182,34 @@ fn verify(py: Python<'_>, public_key: &[u8], message: &[u8], signature: &[u8]) -
 }
 
 #[pyfunction]
-fn seal<'py>(py: Python<'py>, public_key: &[u8], plaintext: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (pk, pt) = (public_key.to_vec(), secret(plaintext));
+#[pyo3(signature = (public_key, plaintext, *, allow_suites = None))]
+fn seal<'py>(
+    py: Python<'py>,
+    public_key: &[u8],
+    plaintext: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let (pk, pt, policy) = (public_key.to_vec(), secret(plaintext), policy(allow_suites)?);
     let out = py
-        .detach(|| pqbox::seal(&kem::PublicKey::from_bytes(&pk)?, &pt, &mut rng()))
+        .detach(|| pqbox::seal(&kem::PublicKey::from_bytes_with_policy(&pk, policy)?, &pt, &mut rng()))
         .map_err(err)?;
     Ok(bytes(py, &out))
 }
 
 #[pyfunction]
-fn open<'py>(py: Python<'py>, secret_key: &[u8], sealed: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, data) = (secret(secret_key), sealed.to_vec());
+#[pyo3(signature = (secret_key, sealed, *, allow_suites = None))]
+fn open<'py>(
+    py: Python<'py>,
+    secret_key: &[u8],
+    sealed: &[u8],
+    allow_suites: Option<Vec<String>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let (sk, data, policy) = (secret(secret_key), sealed.to_vec(), policy(allow_suites)?);
     let out = py
-        .detach(|| pqbox::open(&kem::SecretKey::from_bytes(&sk)?, &data))
+        .detach(|| {
+            let sk = kem::SecretKey::from_bytes_with_policy(&sk, policy)?;
+            pqbox::open_with_policy(&sk, &data, policy)
+        })
         .map_err(err)?;
     Ok(bytes(py, &out))
 }
@@ -297,10 +345,9 @@ fn password_verify(
 #[pymodule(name = "pqbox")]
 fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add(
-        "SUITES",
-        (Suite::XWing.name(), Suite::Max.name(), Suite::Paranoid.name()),
-    )?;
+    // Every suite compiled into this build (`pqbox-paranoid` needs the `paranoid` feature).
+    let suites: Vec<&str> = Suite::ALL.iter().map(|s| s.name()).collect();
+    m.add("SUITES", pyo3::types::PyTuple::new(m.py(), suites)?)?;
     m.add("DEFAULT_SUITE", Suite::default().name())?;
     m.add("HKDF_MAX_LENGTH", kdf::HKDF_MAX_LEN)?;
     m.add("ARGON2_MAX_M_COST", password::MAX_M_COST)?;

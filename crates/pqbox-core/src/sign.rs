@@ -45,11 +45,12 @@ use ml_dsa::{EncodedVerifyingKey, MlDsa65, MlDsa87, SigningKey as MlSigningKey, 
 use p384::ecdsa::signature::{Signer as _, Verifier as _};
 use sha2::Sha512;
 use sha3::{Digest, Sha3_256};
+#[cfg(feature = "paranoid")]
 use slh_dsa::Shake256s;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::format::{self, Kind, VERSION_2, fields};
-use crate::{Error, Result, Rng, Suite};
+use crate::{Error, Result, Rng, Suite, SuitePolicy};
 
 /// Prefix of every message representative (composite ML-DSA draft).
 pub const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
@@ -61,8 +62,11 @@ const MLDSA65_SIG: usize = 3309;
 const MLDSA87_PK: usize = 2592;
 const MLDSA87_SIG: usize = 4627;
 const MLDSA_SEED: usize = 32;
+#[cfg(feature = "paranoid")]
 const SLH_PK: usize = 64;
+#[cfg(feature = "paranoid")]
 const SLH_SK: usize = 128;
+#[cfg(feature = "paranoid")]
 const SLH_SIG: usize = 29792;
 const ED_PK: usize = 32;
 const ED_SK: usize = 32;
@@ -77,6 +81,7 @@ pub fn label(suite: Suite) -> &'static [u8] {
     match suite {
         Suite::XWing => b"COMPSIG-MLDSA65-Ed25519-SHA512",
         Suite::Max => b"COMPSIG-MLDSA87-ECDSA-P384-SHA512",
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => b"pqbox/v1/COMPSIG-MLDSA87-SLHDSA-SHAKE256s-ECDSA-P384-SHA512",
     }
 }
@@ -86,6 +91,7 @@ fn pk_lens(suite: Suite) -> [usize; 3] {
     match suite {
         Suite::XWing => [MLDSA65_PK, 0, ED_PK],
         Suite::Max => [MLDSA87_PK, 0, P384_PK],
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_PK, SLH_PK, P384_PK],
     }
 }
@@ -94,6 +100,7 @@ fn sk_lens(suite: Suite) -> [usize; 3] {
     match suite {
         Suite::XWing => [MLDSA_SEED, 0, ED_SK],
         Suite::Max => [MLDSA_SEED, 0, P384_SK],
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA_SEED, SLH_SK, P384_SK],
     }
 }
@@ -102,6 +109,7 @@ fn sig_lens(suite: Suite) -> [usize; 3] {
     match suite {
         Suite::XWing => [MLDSA65_SIG, 0, ED_SIG],
         Suite::Max => [MLDSA87_SIG, 0, P384_SIG],
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_SIG, SLH_SIG, P384_SIG],
     }
 }
@@ -141,6 +149,7 @@ enum TradVk {
 pub struct PublicKey {
     suite: Suite,
     ml: MlVk,
+    #[cfg(feature = "paranoid")]
     slh: Option<Box<slh_dsa::VerifyingKey<Shake256s>>>,
     trad: TradVk,
     raw: Vec<u8>,
@@ -178,37 +187,42 @@ impl PublicKey {
     /// [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let [ml_raw, slh_raw, trad_raw] = fields(raw, pk_lens(suite), "signing public key")?;
-        let ml = match suite {
-            Suite::XWing => MlVk::L65(Box::new(MlVerifyingKey::decode(
+        // `xwing` uses ML-DSA-65 and Ed25519; `pqbox-max` and `pqbox-paranoid` ML-DSA-87 and P-384.
+        let ml = if suite == Suite::XWing {
+            MlVk::L65(Box::new(MlVerifyingKey::decode(
                 &EncodedVerifyingKey::<MlDsa65>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
-            ))),
-            Suite::Max | Suite::Paranoid => MlVk::L87(Box::new(MlVerifyingKey::decode(
+            )))
+        } else {
+            MlVk::L87(Box::new(MlVerifyingKey::decode(
                 &EncodedVerifyingKey::<MlDsa87>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
-            ))),
+            )))
         };
+        #[cfg(feature = "paranoid")]
         let slh = match suite {
             Suite::Paranoid => Some(Box::new(
                 slh_dsa::VerifyingKey::<Shake256s>::try_from(slh_raw).map_err(|_| Error::InvalidKey)?,
             )),
             Suite::XWing | Suite::Max => None,
         };
-        let trad = match suite {
-            Suite::XWing => {
-                let pk: [u8; ED_PK] = trad_raw.try_into().map_err(|_| Error::InvalidKey)?;
-                let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk).map_err(|_| Error::InvalidKey)?;
-                // Small-order keys would let one signature verify for many messages.
-                if vk.is_weak() {
-                    return Err(Error::InvalidKey);
-                }
-                TradVk::Ed25519(pk)
+        #[cfg(not(feature = "paranoid"))]
+        let _ = slh_raw;
+        let trad = if suite == Suite::XWing {
+            let pk: [u8; ED_PK] = trad_raw.try_into().map_err(|_| Error::InvalidKey)?;
+            let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk).map_err(|_| Error::InvalidKey)?;
+            // Small-order keys would let one signature verify for many messages.
+            if vk.is_weak() {
+                return Err(Error::InvalidKey);
             }
-            Suite::Max | Suite::Paranoid => TradVk::P384(p384_vk(trad_raw)?),
+            TradVk::Ed25519(pk)
+        } else {
+            TradVk::P384(p384_vk(trad_raw)?)
         };
         let header = format::Header::current(Kind::SignPublicKey, suite.id()).to_bytes();
         let fingerprint = Sha3_256::new().chain_update(header).chain_update(raw).finalize().into();
         Ok(Self {
             suite,
             ml,
+            #[cfg(feature = "paranoid")]
             slh,
             trad,
             raw: raw.to_vec(),
@@ -240,13 +254,22 @@ impl PublicKey {
         format::encode(Kind::SignPublicKey, self.suite.id(), &[&self.raw])
     }
 
-    /// Parses a serialized public key.
+    /// Parses a serialized public key, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized public key whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::SignPublicKey)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -275,11 +298,15 @@ impl PublicKey {
                 ml_dsa::Signature::<MlDsa87>::try_from(ml_sig).is_ok_and(|s| vk.verify_with_context(&m, lbl, &s))
             }
         };
+        #[cfg(feature = "paranoid")]
         let slh_ok = match &self.slh {
             Some(vk) => slh_dsa::Signature::<Shake256s>::try_from(slh_sig)
                 .is_ok_and(|s| vk.try_verify_with_context(&m, lbl, &s).is_ok()),
             None => true,
         };
+        // Without the feature no suite has an SLH-DSA component, so the field is always empty.
+        #[cfg(not(feature = "paranoid"))]
+        let slh_ok = slh_sig.is_empty();
         let trad_ok = match &self.trad {
             TradVk::Ed25519(pk) => {
                 <[u8; ED_SIG]>::try_from(trad_sig).is_ok_and(|s| crate::hazmat::ed25519_verify(pk, &m, &s))
@@ -364,13 +391,22 @@ impl Signature {
         format::encode(Kind::Signature, self.suite.id(), &[&self.raw])
     }
 
-    /// Parses a serialized signature.
+    /// Parses a serialized signature, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`] or [`Error::InvalidLength`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`] or [`Error::InvalidLength`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized signature whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`] or [`Error::InvalidLength`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::Signature)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -390,6 +426,7 @@ enum TradSk {
 /// serialized form kept here.
 pub struct SecretKey {
     ml: MlSk,
+    #[cfg(feature = "paranoid")]
     slh: Option<Box<slh_dsa::SigningKey<Shake256s>>>,
     trad: TradSk,
     secret: Zeroizing<Vec<u8>>,
@@ -412,16 +449,18 @@ impl SecretKey {
     pub fn generate<R: Rng + ?Sized>(suite: Suite, rng: &mut R) -> Result<Self> {
         let mut raw = Zeroizing::new(Vec::with_capacity(secret_key_len(suite)));
         raw.extend_from_slice(&*Zeroizing::new(crate::random::<MLDSA_SEED, R>(rng)));
+        #[cfg(feature = "paranoid")]
         if suite == Suite::Paranoid {
             let slh = slh_dsa::SigningKey::<Shake256s>::new(rng);
             raw.extend_from_slice(&Zeroizing::new(slh.to_bytes())[..]);
         }
-        match suite {
-            Suite::XWing => raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng))),
-            Suite::Max | Suite::Paranoid => raw.extend_from_slice(
+        if suite == Suite::XWing {
+            raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng)));
+        } else {
+            raw.extend_from_slice(
                 &Zeroizing::new(<p384::SecretKey as p384::elliptic_curve::Generate>::generate_from_rng(rng).to_bytes())
                     [..],
-            ),
+            );
         }
         Self::from_raw(suite, &raw)
     }
@@ -433,18 +472,16 @@ impl SecretKey {
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let [ml_raw, slh_raw, trad_raw] = fields(raw, sk_lens(suite), "signing secret key")?;
         let xi = Zeroizing::new(ml_dsa::B32::try_from(ml_raw).map_err(|_| Error::InvalidLength("signing secret key"))?);
-        let (ml, ml_pk) = match suite {
-            Suite::XWing => {
-                let sk = Box::new(MlSigningKey::<MlDsa65>::from_seed(&xi));
-                let pk = sk.expanded_key().verifying_key().encode().to_vec();
-                (MlSk::L65(sk), pk)
-            }
-            Suite::Max | Suite::Paranoid => {
-                let sk = Box::new(MlSigningKey::<MlDsa87>::from_seed(&xi));
-                let pk = sk.expanded_key().verifying_key().encode().to_vec();
-                (MlSk::L87(sk), pk)
-            }
+        let (ml, ml_pk) = if suite == Suite::XWing {
+            let sk = Box::new(MlSigningKey::<MlDsa65>::from_seed(&xi));
+            let pk = sk.expanded_key().verifying_key().encode().to_vec();
+            (MlSk::L65(sk), pk)
+        } else {
+            let sk = Box::new(MlSigningKey::<MlDsa87>::from_seed(&xi));
+            let pk = sk.expanded_key().verifying_key().encode().to_vec();
+            (MlSk::L87(sk), pk)
         };
+        #[cfg(feature = "paranoid")]
         let (slh, slh_pk) = match suite {
             Suite::Paranoid => {
                 let sk = Box::new(slh_dsa::SigningKey::<Shake256s>::try_from(slh_raw).map_err(|_| Error::InvalidKey)?);
@@ -455,28 +492,31 @@ impl SecretKey {
             }
             Suite::XWing | Suite::Max => (None, Vec::new()),
         };
-        let (trad, trad_pk) = match suite {
-            Suite::XWing => {
-                let seed: Zeroizing<[u8; ED_SK]> = Zeroizing::new(
-                    trad_raw
-                        .try_into()
-                        .map_err(|_| Error::InvalidLength("signing secret key"))?,
-                );
-                let sk = Box::new(ed25519_dalek::SigningKey::from_bytes(&seed));
-                let pk = sk.verifying_key().to_bytes().to_vec();
-                (TradSk::Ed25519(sk), pk)
-            }
-            Suite::Max | Suite::Paranoid => {
-                let sk = Box::new(p384::ecdsa::SigningKey::from_slice(trad_raw).map_err(|_| Error::InvalidKey)?);
-                let pk = p384::elliptic_curve::sec1::ToSec1Point::to_sec1_point(sk.verifying_key().as_affine(), false)
-                    .as_bytes()
-                    .to_vec();
-                (TradSk::P384(sk), pk)
-            }
+        #[cfg(not(feature = "paranoid"))]
+        let slh_pk = {
+            let _ = slh_raw;
+            Vec::new()
+        };
+        let (trad, trad_pk) = if suite == Suite::XWing {
+            let seed: Zeroizing<[u8; ED_SK]> = Zeroizing::new(
+                trad_raw
+                    .try_into()
+                    .map_err(|_| Error::InvalidLength("signing secret key"))?,
+            );
+            let sk = Box::new(ed25519_dalek::SigningKey::from_bytes(&seed));
+            let pk = sk.verifying_key().to_bytes().to_vec();
+            (TradSk::Ed25519(sk), pk)
+        } else {
+            let sk = Box::new(p384::ecdsa::SigningKey::from_slice(trad_raw).map_err(|_| Error::InvalidKey)?);
+            let pk = p384::elliptic_curve::sec1::ToSec1Point::to_sec1_point(sk.verifying_key().as_affine(), false)
+                .as_bytes()
+                .to_vec();
+            (TradSk::P384(sk), pk)
         };
         let public = PublicKey::from_raw(suite, &[ml_pk, slh_pk, trad_pk].concat())?;
         Ok(Self {
             ml,
+            #[cfg(feature = "paranoid")]
             slh,
             trad,
             secret: Zeroizing::new(raw.to_vec()),
@@ -508,13 +548,22 @@ impl SecretKey {
         Zeroizing::new(format::encode(Kind::SignSecretKey, self.suite().id(), &[&self.secret]))
     }
 
-    /// Parses a serialized secret key.
+    /// Parses a serialized secret key, accepting only the suites of [`SuitePolicy::DEFAULT`]
+    /// (`pqbox-max`). Use [`Self::from_bytes_with_policy`] to accept other suites.
     ///
     /// # Errors
-    /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_policy(data, SuitePolicy::DEFAULT)
+    }
+
+    /// Parses a serialized secret key whose suite `policy` allows.
+    ///
+    /// # Errors
+    /// Header errors, [`Error::UnknownSuite`], [`Error::SuiteNotAllowed`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    pub fn from_bytes_with_policy(data: &[u8], policy: SuitePolicy) -> Result<Self> {
         match format::expect(data, Kind::SignSecretKey)? {
-            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(policy.suite_from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -543,6 +592,7 @@ impl SecretKey {
                     .encode(),
             ),
         }
+        #[cfg(feature = "paranoid")]
         if let Some(sk) = &self.slh {
             let opt_rand: [u8; 32] = crate::random(rng);
             let sig = sk
@@ -578,11 +628,24 @@ mod tests {
             assert_eq!(sig.as_raw().len(), signature_len(suite));
             sk.public_key().verify(b"hello", &sig).unwrap();
             assert_eq!(sk.public_key().verify(b"hellO", &sig), Err(Error::BadSignature));
-            let pk = PublicKey::from_bytes(&sk.public_key().to_bytes()).unwrap();
-            pk.verify(b"hello", &Signature::from_bytes(&sig.to_bytes()).unwrap())
-                .unwrap();
-            let sk2 = SecretKey::from_bytes(&sk.to_bytes()).unwrap();
+            let all = SuitePolicy::ALL;
+            let pk = PublicKey::from_bytes_with_policy(&sk.public_key().to_bytes(), all).unwrap();
+            pk.verify(
+                b"hello",
+                &Signature::from_bytes_with_policy(&sig.to_bytes(), all).unwrap(),
+            )
+            .unwrap();
+            let sk2 = SecretKey::from_bytes_with_policy(&sk.to_bytes(), all).unwrap();
             assert_eq!(sk2.public_key(), sk.public_key());
+            if suite != Suite::Max {
+                let refused = Error::SuiteNotAllowed(suite.name());
+                assert_eq!(PublicKey::from_bytes(&sk.public_key().to_bytes()), Err(refused));
+                assert_eq!(Signature::from_bytes(&sig.to_bytes()), Err(refused));
+                assert!(matches!(
+                    SecretKey::from_bytes(&sk.to_bytes()),
+                    Err(Error::SuiteNotAllowed(_))
+                ));
+            }
         }
     }
 
@@ -601,6 +664,7 @@ mod tests {
         fn assert_zod<T: ZeroizeOnDrop>() {}
         assert_zod::<SecretKey>();
         assert_zod::<MlSigningKey<MlDsa87>>();
+        #[cfg(feature = "paranoid")]
         assert_zod::<slh_dsa::SigningKey<Shake256s>>();
         assert_zod::<p384::ecdsa::SigningKey>();
         assert_zod::<ed25519_dalek::SigningKey>();

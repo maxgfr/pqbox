@@ -5,11 +5,19 @@
 use std::sync::OnceLock;
 
 use pqbox::format::HEADER_LEN;
-use pqbox::{Error, Suite, kem, seal, sign};
+use pqbox::{Error, Suite, SuitePolicy, kem, seal, sign};
 use rand_core::UnwrapErr;
 
 fn rng() -> UnwrapErr<getrandom::SysRng> {
     UnwrapErr(getrandom::SysRng)
+}
+
+/// These tests exercise every suite on purpose, so they parse and open under a policy that
+/// allows every suite compiled in; `default_policy_refuses_*` checks the default.
+const ALL: SuitePolicy = SuitePolicy::ALL;
+
+fn open_any(sk: &kem::SecretKey, sealed: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
+    seal::open_with_policy(sk, sealed, ALL)
 }
 
 fn kem_key(suite: Suite) -> &'static kem::SecretKey {
@@ -93,16 +101,18 @@ fn kem_objects_framing() {
     for suite in Suite::ALL {
         let sk = kem_key(suite);
         let (ct, _) = sk.public_key().encapsulate(&mut rng()).unwrap();
-        check_framing(&sk.public_key().to_bytes(), kem::PublicKey::from_bytes);
-        check_framing(&sk.to_bytes(), kem::SecretKey::from_bytes);
-        check_framing(&ct.to_bytes(), kem::Ciphertext::from_bytes);
+        check_framing(&sk.public_key().to_bytes(), |b| {
+            kem::PublicKey::from_bytes_with_policy(b, ALL)
+        });
+        check_framing(&sk.to_bytes(), |b| kem::SecretKey::from_bytes_with_policy(b, ALL));
+        check_framing(&ct.to_bytes(), |b| kem::Ciphertext::from_bytes_with_policy(b, ALL));
         // Mismatched key types.
         assert!(matches!(
-            kem::SecretKey::from_bytes(&sk.public_key().to_bytes()),
+            kem::SecretKey::from_bytes_with_policy(&sk.public_key().to_bytes(), ALL),
             Err(Error::WrongKind { .. })
         ));
         assert!(matches!(
-            kem::PublicKey::from_bytes(&sign_key(suite).public_key().to_bytes()),
+            kem::PublicKey::from_bytes_with_policy(&sign_key(suite).public_key().to_bytes(), ALL),
             Err(Error::WrongKind { .. })
         ));
     }
@@ -113,11 +123,13 @@ fn sign_objects_framing() {
     for suite in Suite::ALL {
         let sk = sign_key(suite);
         let sig = sk.sign(b"m", &mut rng()).unwrap();
-        check_framing(&sk.public_key().to_bytes(), sign::PublicKey::from_bytes);
-        check_framing(&sk.to_bytes(), sign::SecretKey::from_bytes);
-        check_framing(&sig.to_bytes(), sign::Signature::from_bytes);
+        check_framing(&sk.public_key().to_bytes(), |b| {
+            sign::PublicKey::from_bytes_with_policy(b, ALL)
+        });
+        check_framing(&sk.to_bytes(), |b| sign::SecretKey::from_bytes_with_policy(b, ALL));
+        check_framing(&sig.to_bytes(), |b| sign::Signature::from_bytes_with_policy(b, ALL));
         assert!(matches!(
-            sign::PublicKey::from_bytes(&kem_key(suite).public_key().to_bytes()),
+            sign::PublicKey::from_bytes_with_policy(&kem_key(suite).public_key().to_bytes(), ALL),
             Err(Error::WrongKind { .. })
         ));
     }
@@ -130,6 +142,7 @@ fn sealed_box_every_field_flip() {
         let sealed = seal::seal(sk.public_key(), b"attack at dawn", &mut rng()).unwrap();
         let ct_len = kem::ciphertext_len(suite);
         let mut boundaries = vec![HEADER_LEN, HEADER_LEN + kem::MLKEM1024_CT_LEN, HEADER_LEN + ct_len];
+        #[cfg(feature = "paranoid")]
         if suite == Suite::Paranoid {
             boundaries.push(HEADER_LEN + kem::MLKEM1024_CT_LEN + kem::MCELIECE_CT_LEN);
         }
@@ -140,14 +153,14 @@ fn sealed_box_every_field_flip() {
                 let mut t = sealed.clone();
                 t[i] ^= bit;
                 assert!(
-                    seal::open(sk, &t).is_err(),
+                    open_any(sk, &t).is_err(),
                     "{suite}: flip {bit:#x} at {i} went unnoticed"
                 );
             }
         }
-        assert!(seal::open(sk, &sealed[..sealed.len() - 1]).is_err());
-        assert!(seal::open(sk, &[&sealed[..], b"x"].concat()).is_err());
-        assert_eq!(*seal::open(sk, &sealed).unwrap(), b"attack at dawn");
+        assert!(open_any(sk, &sealed[..sealed.len() - 1]).is_err());
+        assert!(open_any(sk, &[&sealed[..], b"x"].concat()).is_err());
+        assert_eq!(*open_any(sk, &sealed).unwrap(), b"attack at dawn");
     }
 }
 
@@ -156,10 +169,10 @@ fn sealed_box_wrong_key_and_suite() {
     for suite in Suite::ALL {
         let sealed = seal::seal(kem_key(suite).public_key(), b"x", &mut rng()).unwrap();
         let other = kem::SecretKey::generate(suite, &mut rng()).unwrap();
-        assert_eq!(seal::open(&other, &sealed), Err(Error::Decrypt), "{suite}");
+        assert_eq!(open_any(&other, &sealed), Err(Error::Decrypt), "{suite}");
         for s2 in Suite::ALL.into_iter().filter(|s| *s != suite) {
             assert!(
-                matches!(seal::open(kem_key(s2), &sealed), Err(Error::SuiteMismatch { .. })),
+                matches!(open_any(kem_key(s2), &sealed), Err(Error::SuiteMismatch { .. })),
                 "{suite} box opened with {s2} key"
             );
         }
@@ -176,7 +189,7 @@ fn degenerate_classical_kem_keys() {
     pk[n - 32] = 1;
     assert_eq!(kem::PublicKey::from_raw(Suite::XWing, &pk), Err(Error::InvalidKey));
 
-    for suite in [Suite::Max, Suite::Paranoid] {
+    for suite in Suite::ALL.into_iter().filter(|s| *s != Suite::XWing) {
         let raw = kem_key(suite).public_key().as_raw().to_vec();
         let n = raw.len();
         // Point off the curve (y changed), compressed form, identity-like encodings.
@@ -224,6 +237,7 @@ fn sig_fields(suite: Suite) -> Vec<(usize, usize)> {
     let lens: &[usize] = match suite {
         Suite::XWing => &[3309, 64],
         Suite::Max => &[4627, 96],
+        #[cfg(feature = "paranoid")]
         Suite::Paranoid => &[4627, 29792, 96],
     };
     let mut out = Vec::new();
@@ -281,12 +295,13 @@ fn signature_header_flips_and_wrong_keys() {
             let mut t = sig.clone();
             t[i] ^= 1;
             assert!(
-                sign::Signature::from_bytes(&t).map_or(true, |s| sk.public_key().verify(b"msg", &s).is_err()),
+                sign::Signature::from_bytes_with_policy(&t, ALL)
+                    .map_or(true, |s| sk.public_key().verify(b"msg", &s).is_err()),
                 "{suite}: header flip at {i}"
             );
         }
         let other = sign::SecretKey::generate(suite, &mut rng()).unwrap();
-        let s = sign::Signature::from_bytes(&sig).unwrap();
+        let s = sign::Signature::from_bytes_with_policy(&sig, ALL).unwrap();
         assert_eq!(other.public_key().verify(b"msg", &s), Err(Error::BadSignature));
         for s2 in Suite::ALL.into_iter().filter(|x| *x != suite) {
             assert!(matches!(
@@ -309,7 +324,7 @@ fn degenerate_classical_sign_keys() {
     raw[n - 32] = 0xec;
     raw[n - 1] = 0x7f;
     assert_eq!(sign::PublicKey::from_raw(Suite::XWing, &raw), Err(Error::InvalidKey));
-    for suite in [Suite::Max, Suite::Paranoid] {
+    for suite in Suite::ALL.into_iter().filter(|s| *s != Suite::XWing) {
         let mut raw = sign_key(suite).public_key().as_raw().to_vec();
         let n = raw.len();
         raw[n - 1] ^= 1;
@@ -372,4 +387,70 @@ fn ecdsa_high_s_twin_is_rejected() {
             ));
         }
     }
+}
+
+/// The default policy accepts `pqbox-max` only: every parser and `open` refuse objects of the
+/// other suites with `SuiteNotAllowed`, before looking at the body.
+#[test]
+fn default_policy_refuses_other_suites() {
+    for suite in Suite::ALL.into_iter().filter(|s| *s != Suite::Max) {
+        let refused = Error::SuiteNotAllowed(suite.name());
+        let k = kem_key(suite);
+        let s = sign_key(suite);
+        let (ct, _) = k.public_key().encapsulate(&mut rng()).unwrap();
+        let sig = s.sign(b"m", &mut rng()).unwrap();
+        let sealed = seal::seal(k.public_key(), b"m", &mut rng()).unwrap();
+        assert_eq!(
+            kem::PublicKey::from_bytes(&k.public_key().to_bytes()).unwrap_err(),
+            refused
+        );
+        assert_eq!(kem::SecretKey::from_bytes(&k.to_bytes()).unwrap_err(), refused);
+        assert_eq!(kem::Ciphertext::from_bytes(&ct.to_bytes()).unwrap_err(), refused);
+        assert_eq!(
+            sign::PublicKey::from_bytes(&s.public_key().to_bytes()).unwrap_err(),
+            refused
+        );
+        assert_eq!(sign::SecretKey::from_bytes(&s.to_bytes()).unwrap_err(), refused);
+        assert_eq!(sign::Signature::from_bytes(&sig.to_bytes()).unwrap_err(), refused);
+        assert_eq!(seal::open(k, &sealed).unwrap_err(), refused);
+        assert_eq!(pqbox::open(k, &sealed).unwrap_err(), refused);
+        // Allowing the suite explicitly is enough.
+        let p = SuitePolicy::DEFAULT.allow(suite);
+        assert_eq!(*seal::open_with_policy(k, &sealed, p).unwrap(), b"m");
+        let pk = sign::PublicKey::from_bytes_with_policy(&s.public_key().to_bytes(), p).unwrap();
+        pk.verify(
+            b"m",
+            &sign::Signature::from_bytes_with_policy(&sig.to_bytes(), p).unwrap(),
+        )
+        .unwrap();
+    }
+    // pqbox-max objects pass the default policy.
+    let k = kem_key(Suite::Max);
+    let sealed = seal::seal(k.public_key(), b"m", &mut rng()).unwrap();
+    assert_eq!(*seal::open(k, &sealed).unwrap(), b"m");
+    kem::SecretKey::from_bytes(&k.to_bytes()).unwrap();
+    // A policy without pqbox-max refuses it too.
+    assert_eq!(
+        seal::open_with_policy(k, &sealed, SuitePolicy::only(Suite::XWing)).unwrap_err(),
+        Error::SuiteNotAllowed("pqbox-max")
+    );
+}
+
+/// Without the `paranoid` feature, paranoid objects are refused as not compiled in, whatever
+/// the policy.
+#[cfg(not(feature = "paranoid"))]
+#[test]
+fn paranoid_suite_is_not_compiled_in_by_default() {
+    let k = kem_key(Suite::Max);
+    let mut pk = k.public_key().to_bytes();
+    pk[5] = 0x03;
+    assert_eq!(
+        kem::PublicKey::from_bytes_with_policy(&pk, SuitePolicy::ALL).unwrap_err(),
+        Error::SuiteNotEnabled("pqbox-paranoid")
+    );
+    assert_eq!(
+        Suite::from_name("pqbox-paranoid").unwrap_err(),
+        Error::SuiteNotEnabled("pqbox-paranoid")
+    );
+    assert_eq!(Suite::ALL, [Suite::XWing, Suite::Max]);
 }

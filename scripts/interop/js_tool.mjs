@@ -6,11 +6,14 @@
 //   open SEC IN OUT
 //   sign SEC IN OUT
 //   verify PUB IN SIG              exit 0 when valid, 1 otherwise
+//
+// PQBOX_ALLOW_SUITES (comma-separated) lists the suites accepted besides pqbox-max.
 import { readFileSync, writeFileSync } from "node:fs";
 import * as pqbox from "../../packages/pqbox-js/dist/index.js";
 
 const [cmd, ...args] = process.argv.slice(2);
 const read = (p) => new Uint8Array(readFileSync(p));
+const opts = { allowSuites: (process.env.PQBOX_ALLOW_SUITES ?? "").split(",").filter(Boolean) };
 
 function usage() {
   console.error("usage: js_tool.mjs keygen kem|sign SUITE PREFIX | seal PUB IN OUT | open SEC IN OUT | sign SEC IN OUT | verify PUB IN SIG");
@@ -30,25 +33,25 @@ try {
     case "seal": {
       const [pub, input, output] = args;
       if (!output) usage();
-      writeFileSync(output, pqbox.seal(read(pub), read(input)));
+      writeFileSync(output, pqbox.seal(read(pub), read(input), opts));
       break;
     }
     case "open": {
       const [sec, input, output] = args;
       if (!output) usage();
-      writeFileSync(output, pqbox.open(read(sec), read(input)));
+      writeFileSync(output, pqbox.open(read(sec), read(input), opts));
       break;
     }
     case "sign": {
       const [sec, input, output] = args;
       if (!output) usage();
-      writeFileSync(output, pqbox.sign(read(sec), read(input)));
+      writeFileSync(output, pqbox.sign(read(sec), read(input), opts));
       break;
     }
     case "verify": {
       const [pub, input, sig] = args;
       if (!sig) usage();
-      process.exit(pqbox.verify(read(pub), read(input), read(sig)) ? 0 : 1);
+      process.exit(pqbox.verify(read(pub), read(input), read(sig), opts) ? 0 : 1);
       break;
     }
     default:

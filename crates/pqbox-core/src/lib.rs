@@ -10,7 +10,11 @@
 //! |---|---|---|---|
 //! | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519) | ML-DSA-65 + Ed25519 |
 //! | `0x02` | `pqbox-max` (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
-//! | `0x03` | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
+//! | `0x03` | `pqbox-paranoid` (feature `paranoid`, experimental) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
+//!
+//! `pqbox-paranoid` is compiled only with the `paranoid` cargo feature, which is off by default.
+//! Parsers and [`open`] accept only `pqbox-max` unless given a [`SuitePolicy`] that allows more
+//! (see [`suite`]).
 //!
 //! Symmetric primitives: XChaCha20-Poly1305 (default) and AES-256-GCM ([`aead`]), HKDF-SHA-256
 //! and HMAC-SHA-256 ([`kdf`]), SHA-256, SHA3-256 and BLAKE3 ([`hash`]), Argon2id ([`password`]).
@@ -46,8 +50,8 @@ pub mod sign;
 pub mod suite;
 
 pub use error::{Error, Result};
-pub use seal::{open, seal};
-pub use suite::Suite;
+pub use seal::{open, open_with_policy, seal};
+pub use suite::{Suite, SuitePolicy};
 
 /// A cryptographically secure RNG as this crate expects it (`rand_core` 0.10, infallible).
 ///

@@ -3,10 +3,9 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use pqbox::aead::{self, Algorithm};
-use pqbox::{Suite, hash, kem, seal, sign};
+use pqbox::{Suite, SuitePolicy, hash, kem, seal, sign};
 use rand_core::UnwrapErr;
 use std::hint::black_box;
-use std::time::Duration;
 
 fn rng() -> UnwrapErr<getrandom::SysRng> {
     UnwrapErr(getrandom::SysRng)
@@ -16,8 +15,9 @@ fn bench_suites(c: &mut Criterion) {
     let mut rng = rng();
     for suite in Suite::ALL {
         let mut g = c.benchmark_group(suite.name());
+        #[cfg(feature = "paranoid")]
         if suite == Suite::Paranoid {
-            g.sample_size(10).measurement_time(Duration::from_secs(20));
+            g.sample_size(10).measurement_time(std::time::Duration::from_secs(20));
         }
         let sk = kem::SecretKey::generate(suite, &mut rng).unwrap();
         let (ct, _) = sk.public_key().encapsulate(&mut rng).unwrap();
@@ -36,7 +36,7 @@ fn bench_suites(c: &mut Criterion) {
             b.iter(|| seal::seal(sk.public_key(), black_box(&msg), &mut rng).unwrap());
         });
         g.bench_function("open 1 KiB", |b| {
-            b.iter(|| seal::open(&sk, black_box(&sealed)).unwrap());
+            b.iter(|| seal::open_with_policy(&sk, black_box(&sealed), SuitePolicy::ALL).unwrap());
         });
 
         let ssk = sign::SecretKey::generate(suite, &mut rng).unwrap();

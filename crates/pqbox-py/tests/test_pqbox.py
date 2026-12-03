@@ -8,6 +8,8 @@ import pqbox
 from pqbox import PqboxError
 
 FAST_SUITES = ["xwing", "pqbox-max"]
+# Only pqbox-max is accepted by default; most tests exercise every suite on purpose.
+ALL_SUITES = list(pqbox.SUITES)
 
 
 def flip(data: bytes, index: int) -> bytes:
@@ -37,11 +39,11 @@ def test_constants():
 def test_kem_round_trip(suite):
     pk, sk = pqbox.kem_keygen(suite)
     assert pk[:3] == b"PQB" and pk[3] == 2
-    ct, ss = pqbox.kem_encapsulate(pk)
+    ct, ss = pqbox.kem_encapsulate(pk, allow_suites=ALL_SUITES)
     assert len(ss) == 32
-    assert pqbox.kem_decapsulate(sk, ct) == ss
+    assert pqbox.kem_decapsulate(sk, ct, allow_suites=ALL_SUITES) == ss
     _, other = pqbox.kem_keygen(suite)
-    assert pqbox.kem_decapsulate(other, ct) != ss
+    assert pqbox.kem_decapsulate(other, ct, allow_suites=ALL_SUITES) != ss
 
 
 def test_default_suite_is_max():
@@ -53,92 +55,131 @@ def test_default_suite_is_max():
 def test_seal_round_trip_tamper_and_wrong_key(suite):
     pk, sk = pqbox.kem_keygen(suite)
     for msg in (b"", b"x", b"attack at dawn" * 100):
-        sealed = pqbox.seal(pk, msg)
-        assert pqbox.open(sk, sealed) == msg
-    sealed = pqbox.seal(pk, b"secret")
+        sealed = pqbox.seal(pk, msg, allow_suites=ALL_SUITES)
+        assert pqbox.open(sk, sealed, allow_suites=ALL_SUITES) == msg
+    sealed = pqbox.seal(pk, b"secret", allow_suites=ALL_SUITES)
     for i in (0, 3, 6, 100, len(sealed) - 1):
         with pytest.raises(PqboxError):
-            pqbox.open(sk, flip(sealed, i))
+            pqbox.open(sk, flip(sealed, i), allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError) as exc:
-        pqbox.open(sk, flip(sealed, len(sealed) - 1))
+        pqbox.open(sk, flip(sealed, len(sealed) - 1), allow_suites=ALL_SUITES)
     assert exc.value.code == "Decrypt"
     _, other = pqbox.kem_keygen(suite)
     with pytest.raises(PqboxError):
-        pqbox.open(other, sealed)
+        pqbox.open(other, sealed, allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError):
-        pqbox.open(sk, sealed[:-1])
+        pqbox.open(sk, sealed[:-1], allow_suites=ALL_SUITES)
 
 
 @pytest.mark.parametrize("suite", FAST_SUITES)
 def test_sign_round_trip_tamper_and_wrong_key(suite):
     pk, sk = pqbox.sign_keygen(suite)
-    sig = pqbox.sign(sk, b"hello")
-    assert pqbox.verify(pk, b"hello", sig)
-    assert not pqbox.verify(pk, b"hellO", sig)
-    assert not pqbox.verify(pk, b"hello", flip(sig, 10))
-    assert not pqbox.verify(pk, b"hello", flip(sig, len(sig) - 1))
+    sig = pqbox.sign(sk, b"hello", allow_suites=ALL_SUITES)
+    assert pqbox.verify(pk, b"hello", sig, allow_suites=ALL_SUITES)
+    assert not pqbox.verify(pk, b"hellO", sig, allow_suites=ALL_SUITES)
+    assert not pqbox.verify(pk, b"hello", flip(sig, 10), allow_suites=ALL_SUITES)
+    assert not pqbox.verify(pk, b"hello", flip(sig, len(sig) - 1), allow_suites=ALL_SUITES)
     other, _ = pqbox.sign_keygen(suite)
-    assert not pqbox.verify(other, b"hello", sig)
+    assert not pqbox.verify(other, b"hello", sig, allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError):
-        pqbox.verify(pk, b"hello", sig[:-1])
+        pqbox.verify(pk, b"hello", sig[:-1], allow_suites=ALL_SUITES)
 
 
 def test_paranoid_kem_and_seal(paranoid_kem):
     pk, sk = paranoid_kem
     assert pk[5] == 0x03
-    ct, ss = pqbox.kem_encapsulate(pk)
-    assert pqbox.kem_decapsulate(sk, ct) == ss
-    sealed = pqbox.seal(pk, b"for decades")
-    assert pqbox.open(sk, sealed) == b"for decades"
+    ct, ss = pqbox.kem_encapsulate(pk, allow_suites=ALL_SUITES)
+    assert pqbox.kem_decapsulate(sk, ct, allow_suites=ALL_SUITES) == ss
+    sealed = pqbox.seal(pk, b"for decades", allow_suites=ALL_SUITES)
+    assert pqbox.open(sk, sealed, allow_suites=ALL_SUITES) == b"for decades"
     with pytest.raises(PqboxError):
-        pqbox.open(sk, flip(sealed, len(sealed) - 1))
+        pqbox.open(sk, flip(sealed, len(sealed) - 1), allow_suites=ALL_SUITES)
 
 
 def test_paranoid_sign(paranoid_sign):
     pk, sk = paranoid_sign
-    sig = pqbox.sign(sk, b"archive")
-    assert pqbox.verify(pk, b"archive", sig)
-    assert not pqbox.verify(pk, b"archive", flip(sig, len(sig) - 1))
-    assert not pqbox.verify(pk, b"archivE", sig)
+    sig = pqbox.sign(sk, b"archive", allow_suites=ALL_SUITES)
+    assert pqbox.verify(pk, b"archive", sig, allow_suites=ALL_SUITES)
+    assert not pqbox.verify(pk, b"archive", flip(sig, len(sig) - 1), allow_suites=ALL_SUITES)
+    assert not pqbox.verify(pk, b"archivE", sig, allow_suites=ALL_SUITES)
 
 
 def test_cross_suite_rejection():
     xpk, xsk = pqbox.kem_keygen("xwing")
     mpk, msk = pqbox.kem_keygen("pqbox-max")
-    sealed = pqbox.seal(mpk, b"m")
+    sealed = pqbox.seal(mpk, b"m", allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError) as exc:
-        pqbox.open(xsk, sealed)
+        pqbox.open(xsk, sealed, allow_suites=ALL_SUITES)
     assert exc.value.code == "SuiteMismatch"
-    ct, _ = pqbox.kem_encapsulate(xpk)
+    ct, _ = pqbox.kem_encapsulate(xpk, allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError):
-        pqbox.kem_decapsulate(msk, ct)
+        pqbox.kem_decapsulate(msk, ct, allow_suites=ALL_SUITES)
     spk, ssk = pqbox.sign_keygen("pqbox-max")
     xspk, _ = pqbox.sign_keygen("xwing")
-    sig = pqbox.sign(ssk, b"m")
+    sig = pqbox.sign(ssk, b"m", allow_suites=ALL_SUITES)
     with pytest.raises(PqboxError) as exc:
-        pqbox.verify(xspk, b"m", sig)
+        pqbox.verify(xspk, b"m", sig, allow_suites=ALL_SUITES)
     assert exc.value.code == "SuiteMismatch"
     # A KEM key is not a signing key.
     with pytest.raises(PqboxError) as exc:
-        pqbox.verify(mpk, b"m", sig)
+        pqbox.verify(mpk, b"m", sig, allow_suites=ALL_SUITES)
     assert exc.value.code == "WrongKind"
+
+
+@pytest.mark.parametrize("suite", ["xwing", "pqbox-paranoid"])
+def test_other_suites_must_be_allowed(suite, paranoid_kem, paranoid_sign):
+    if suite == "xwing":
+        (pk, sk), (spk, ssk) = pqbox.kem_keygen(suite), pqbox.sign_keygen(suite)
+    else:
+        (pk, sk), (spk, ssk) = paranoid_kem, paranoid_sign
+    sealed = pqbox.seal(pk, b"m", allow_suites=[suite])
+    ct, _ = pqbox.kem_encapsulate(pk, allow_suites=[suite])
+    sig = pqbox.sign(ssk, b"m", allow_suites=[suite])
+    calls = [
+        lambda **kw: pqbox.seal(pk, b"m", **kw),
+        lambda **kw: pqbox.open(sk, sealed, **kw),
+        lambda **kw: pqbox.kem_encapsulate(pk, **kw),
+        lambda **kw: pqbox.kem_decapsulate(sk, ct, **kw),
+        lambda **kw: pqbox.sign(ssk, b"m", **kw),
+        lambda **kw: pqbox.verify(spk, b"m", sig, **kw),
+    ]
+    for call in calls:
+        for refused in ({}, {"allow_suites": []}, {"allow_suites": ["pqbox-max"]}):
+            with pytest.raises(PqboxError) as exc:
+                call(**refused)
+            assert exc.value.code == "SuiteNotAllowed"
+        call(allow_suites=[suite])
+    assert pqbox.open(sk, sealed, allow_suites=[suite]) == b"m"
+    assert pqbox.verify(spk, b"m", sig, allow_suites=[suite])
+
+
+def test_allow_suites_argument_checks():
+    pk, _ = pqbox.kem_keygen()
+    # pqbox-max is always accepted; names are checked.
+    assert pqbox.seal(pk, b"m", allow_suites=["xwing"])
+    with pytest.raises(PqboxError):
+        pqbox.seal(pk, b"m", allow_suites=["rsa"])
+    with pytest.raises(TypeError):
+        pqbox.seal(pk, b"m", allow_suites="xwing")
+    with pytest.raises(TypeError):
+        pqbox.seal(pk, b"m", ["xwing"])
 
 
 def test_header_errors():
     pk, sk = pqbox.kem_keygen("xwing")
     with pytest.raises(PqboxError) as exc:
-        pqbox.seal(b"nope", b"")
+        pqbox.seal(b"nope", b"", allow_suites=ALL_SUITES)
     assert exc.value.code == "BadMagic"
     bad = bytearray(pk)
     bad[3] = 3
     with pytest.raises(PqboxError) as exc:
-        pqbox.seal(bytes(bad), b"")
+        pqbox.seal(bytes(bad), b"", allow_suites=ALL_SUITES)
     assert exc.value.code == "UnsupportedVersion"
     assert "UnsupportedVersion" in str(exc.value)
     bad = bytearray(pk)
     bad[5] = 0x7F
     with pytest.raises(PqboxError) as exc:
-        pqbox.seal(bytes(bad), b"")
+        pqbox.seal(bytes(bad), b"", allow_suites=ALL_SUITES)
     assert exc.value.code == "UnknownSuite"
     with pytest.raises(PqboxError):
         pqbox.kem_keygen("rsa")

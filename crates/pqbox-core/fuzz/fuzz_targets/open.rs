@@ -6,7 +6,7 @@
 mod common;
 
 use libfuzzer_sys::fuzz_target;
-use pqbox::seal;
+use pqbox::{SuitePolicy, seal};
 
 fuzz_target!(|data: &[u8]| {
     let Some((first, rest)) = data.split_first() else {
@@ -17,11 +17,14 @@ fuzz_target!(|data: &[u8]| {
     let mut framed = b"PQB\x02\x21".to_vec();
     framed.push(suite.id());
     framed.extend_from_slice(rest);
-    assert!(seal::open(sk, &framed).is_err(), "forged sealed box accepted");
-    let _ = seal::open(sk, rest);
+    assert!(
+        seal::open_with_policy(sk, &framed, SuitePolicy::ALL).is_err(),
+        "forged sealed box accepted"
+    );
+    let _ = seal::open_with_policy(sk, rest, SuitePolicy::ALL);
     // Valid boxes with a few bytes changed get past the framing checks: any change must be rejected.
     let (mutated, changed) = common::mutate(common::valid_box(suite), rest);
-    match seal::open(sk, &mutated) {
+    match seal::open_with_policy(sk, &mutated, SuitePolicy::ALL) {
         Ok(pt) => assert!(!changed && *pt == b"fuzz", "modified sealed box accepted"),
         Err(_) => assert!(changed, "valid sealed box rejected"),
     }

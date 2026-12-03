@@ -6,6 +6,11 @@
  * and sealed boxes carry pqbox's versioned `PQB` header and are interchangeable with the Rust
  * crate, the Python package and the CLI.
  *
+ * Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
+ * `pqbox-max` objects only, unless other suites are listed in their `allowSuites` option; anything
+ * else throws a `PqboxError` with code `SuiteNotAllowed`. `xwing` is for compatibility;
+ * `pqbox-paranoid` relies on SLH-DSA from a release-candidate crate and is experimental.
+ *
  * Secrets handed to or returned by JavaScript live in the JavaScript heap, which cannot be wiped
  * reliably; see THREAT_MODEL.md.
  */
@@ -39,6 +44,8 @@ export type ErrorCode =
   | "UnsupportedVersion"
   | "UnknownKind"
   | "UnknownSuite"
+  | "SuiteNotEnabled"
+  | "SuiteNotAllowed"
   | "SuiteMismatch"
   | "WrongKind"
   | "InvalidLength"
@@ -65,6 +72,7 @@ function call<T>(f: () => T): T {
   try {
     return f();
   } catch (e) {
+    if (e instanceof PqboxError) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     const sep = msg.indexOf(": ");
     const code = (sep > 0 ? msg.slice(0, sep) : "Internal") as ErrorCode;
@@ -103,6 +111,23 @@ function withPassword<T>(password: string | Uint8Array, f: (pw: Uint8Array) => T
   }
 }
 
+/** The `allowSuites` option of the functions that read pqbox objects. */
+export interface SuiteOptions {
+  /**
+   * Suites accepted in addition to `pqbox-max`, which is always accepted. By default only
+   * `pqbox-max` objects are read; `xwing` and `pqbox-paranoid` must be listed here.
+   */
+  allowSuites?: readonly Suite[];
+}
+
+function allowed(options: SuiteOptions): string[] {
+  const list = options.allowSuites ?? [];
+  if (!Array.isArray(list) || !list.every((s) => typeof s === "string")) {
+    throw new PqboxError("InvalidParams", "invalid parameter: allowSuites must be an array of suite names");
+  }
+  return [...list];
+}
+
 /** A key pair: both halves serialized with the `PQB` header. */
 export interface KeyPair {
   publicKey: Uint8Array;
@@ -126,13 +151,15 @@ export function kemKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
 }
 
 /** Encapsulates a fresh 32-byte shared secret to a KEM public key. */
-export function kemEncapsulate(publicKey: Uint8Array): Encapsulation {
-  return call(() => wasm.kemEncapsulate(publicKey) as Encapsulation);
+export function kemEncapsulate(publicKey: Uint8Array, options: SuiteOptions = {}): Encapsulation {
+  const allow = allowed(options);
+  return call(() => wasm.kemEncapsulate(publicKey, allow) as Encapsulation);
 }
 
 /** Recovers the shared secret from a KEM ciphertext. */
-export function kemDecapsulate(secretKey: Uint8Array, ciphertext: Uint8Array): Uint8Array {
-  return call(() => wasm.kemDecapsulate(secretKey, ciphertext));
+export function kemDecapsulate(secretKey: Uint8Array, ciphertext: Uint8Array, options: SuiteOptions = {}): Uint8Array {
+  const allow = allowed(options);
+  return call(() => wasm.kemDecapsulate(secretKey, ciphertext, allow));
 }
 
 /** Generates a composite signing key pair. */
@@ -141,26 +168,36 @@ export function signKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
 }
 
 /** Signs a message with every component of the key's suite. */
-export function sign(secretKey: Uint8Array, message: Uint8Array): Uint8Array {
-  return call(() => wasm.sign(secretKey, message));
+export function sign(secretKey: Uint8Array, message: Uint8Array, options: SuiteOptions = {}): Uint8Array {
+  const allow = allowed(options);
+  return call(() => wasm.sign(secretKey, message, allow));
 }
 
 /**
  * Verifies a composite signature. Returns `false` when any component fails; throws
- * `PqboxError` for malformed input or a suite mismatch.
+ * `PqboxError` for malformed input, a suite mismatch or a suite that is not allowed. Signatures
+ * are strongly unforgeable: the ECDSA P-384 half must be low-S.
  */
-export function verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
-  return call(() => wasm.verify(publicKey, message, signature));
+export function verify(
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array,
+  options: SuiteOptions = {},
+): boolean {
+  const allow = allowed(options);
+  return call(() => wasm.verify(publicKey, message, signature, allow));
 }
 
 /** Seals a message to a KEM public key (anonymous sender). */
-export function seal(publicKey: Uint8Array, plaintext: Uint8Array): Uint8Array {
-  return call(() => wasm.seal(publicKey, plaintext));
+export function seal(publicKey: Uint8Array, plaintext: Uint8Array, options: SuiteOptions = {}): Uint8Array {
+  const allow = allowed(options);
+  return call(() => wasm.seal(publicKey, plaintext, allow));
 }
 
 /** Opens a sealed box with the recipient's KEM secret key. */
-export function open(secretKey: Uint8Array, sealed: Uint8Array): Uint8Array {
-  return call(() => wasm.open(secretKey, sealed));
+export function open(secretKey: Uint8Array, sealed: Uint8Array, options: SuiteOptions = {}): Uint8Array {
+  const allow = allowed(options);
+  return call(() => wasm.open(secretKey, sealed, allow));
 }
 
 /** A fresh random 32-byte AEAD key. */
@@ -174,7 +211,13 @@ export interface EncryptOptions {
   algorithm?: AeadAlgorithm;
 }
 
-/** Authenticated encryption with a random nonce (XChaCha20-Poly1305 by default). */
+/**
+ * Authenticated encryption with a random nonce (XChaCha20-Poly1305 by default).
+ *
+ * With `aes256gcm` the nonce is 96 random bits: encrypt at most about 2^32 messages under one key
+ * (NIST SP 800-38D), then rotate it. XChaCha20-Poly1305 has a 192-bit nonce and no practical
+ * limit; prefer it for long-lived keys.
+ */
 export function encrypt(key: Uint8Array, plaintext: Uint8Array, options: EncryptOptions = {}): Uint8Array {
   return call(() =>
     wasm.encrypt(key, plaintext, options.aad ?? new Uint8Array(), options.algorithm ?? "xchacha20poly1305"),
