@@ -163,6 +163,14 @@ Each GitHub release also carries prebuilt `pqbox` binaries, `pqbox-<target>` for
 x86_64) and Linux (arm64, x86_64), with a `SHA256SUMS` file. `pqbox --version` reports the release,
 and `pqbox selftest` checks the installed binary offline.
 
+Every release asset made after v1.1.0 (binaries, wheels, sdist, npm tarball and `SHA256SUMS`) also
+has a signed build provenance attestation. Check a download with the GitHub CLI (see
+[RELEASING.md](RELEASING.md#verify-a-release)):
+
+```sh
+gh attestation verify pqbox-aarch64-apple-darwin -R maxgfr/pqbox
+```
+
 ## Examples
 
 ### Rust

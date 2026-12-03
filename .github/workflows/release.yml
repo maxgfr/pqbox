@@ -5,7 +5,8 @@ name: Release
 # scripts/set-version.sh and committed to main by scripts/release-commit.sh (signed by GitHub),
 # then tagged v<version>. The GitHub release carries the `pqbox` CLI binaries the Homebrew formula
 # downloads (pqbox-<target triple>, for macOS arm64/x86_64 and Linux arm64/x86_64, each checked to
-# report v<version> and to pass `pqbox selftest`), the wheels, the npm tarball and SHA256SUMS.
+# report v<version> and to pass `pqbox selftest`), the wheels, the npm tarball and SHA256SUMS,
+# each with a build provenance attestation (`gh attestation verify <file> -R maxgfr/pqbox`).
 # The release job then starts a second run of this workflow (a workflow_dispatch with publish_tag,
 # which GITHUB_TOKEN may trigger), and that run publishes the same version, automatically, to:
 #   - crates.io: pqbox, then pqbox-cli;
@@ -239,6 +240,10 @@ jobs:
       # scripts/release-commit.sh gives the version-bump commit the CI statuses main's ruleset
       # requires, carried over from the commit that passed CI.
       statuses: write
+      # Build provenance attestations: a Sigstore certificate for this workflow's OIDC identity,
+      # and the attestations API that stores them.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -277,6 +282,17 @@ jobs:
             echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: let the CI run of the new main head start Release, or run Release on main (workflow_dispatch)."
             exit 1
           fi
+      # Signed SLSA build provenance for every release asset, stored by GitHub and checked with
+      # `gh attestation verify <file> -R maxgfr/pqbox`. Made before the assets are published, and
+      # only once main is known to still be at the commit that was built.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            bin/pqbox-*
+            wheels/*.whl
+            wheels/*.tar.gz
+            pqbox-*.tgz
+            SHA256SUMS
       # Commits the version bump to main (signed by GitHub, through a staging branch: see
       # scripts/release-commit.sh), tags it v<version> and publishes the GitHub release. Commits
       # and tags pushed with GITHUB_TOKEN trigger no workflow, so this does not loop back into CI.

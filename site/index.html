@@ -245,7 +245,9 @@ cargo install --locked pqbox-cli     <span class="c"># the pqbox command</span>
 brew install maxgfr/tap/pqbox        <span class="c"># the pqbox command, from Homebrew</span></code></pre></div>
     <p>Each <a href="https://github.com/maxgfr/pqbox/releases">GitHub release</a> also carries
       prebuilt <code>pqbox</code> binaries for macOS and Linux (arm64, x86_64) with a
-      <code>SHA256SUMS</code> file. <code>pqbox selftest</code> checks an installed binary offline:
+      <code>SHA256SUMS</code> file. Since the release after v1.1.0, every asset also has a signed
+      build provenance attestation: <code>gh attestation verify &lt;file&gt; -R maxgfr/pqbox</code>
+      checks it. <code>pqbox selftest</code> checks an installed binary offline:
       round trips, tamper refusal and frozen known answers.</p>
     <p>The Rust examples also need an RNG: pqbox takes a caller-provided CSPRNG.</p>
     <div class="code"><pre><code><span class="c"># Cargo.toml</span>
@@ -471,7 +473,10 @@ pqbox selftest                                   <span class="c"># offline; exit
         <code>main</code>. No registry token is stored in the repository.</li>
       <li><strong>Provenance.</strong> The npm package is published with provenance. Each GitHub
         release lists a <code>SHA256SUMS</code> for its binaries, wheels and npm tarball, and the
-        binaries are checked to pass <code>pqbox selftest</code> before release.</li>
+        binaries are checked to pass <code>pqbox selftest</code> before release. Since the release
+        after v1.1.0, every release asset, <code>SHA256SUMS</code> included, has a signed SLSA
+        build provenance attestation, checked with
+        <code>gh attestation verify &lt;file&gt; -R maxgfr/pqbox</code>.</li>
       <li><strong>Pinned dependencies.</strong> Every cryptographic crate is pinned to an exact
         version (<code>=</code>), GitHub Actions are pinned by commit SHA, and the release
         tooling is installed from a lockfile.</li>

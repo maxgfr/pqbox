@@ -11,7 +11,9 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
    `pqbox <version>` and to pass `pqbox selftest`);
 3. committed to `main` by `scripts/release-commit.sh` (signed by GitHub), tagged `v<version>`,
    and published as a GitHub release with the artifacts and `SHA256SUMS` (one line per asset, by
-   file name: what a Homebrew formula downloads and checks);
+   file name: what a Homebrew formula downloads and checks). Before publishing, the release job
+   attests the build provenance of every asset, `SHA256SUMS` included
+   (`actions/attest-build-provenance`; see [Verify a release](#verify-a-release));
 4. published to crates.io (`pqbox`, then `pqbox-cli`), PyPI and npm by a second Release run, which
    the release job starts once it has checked that the tag and the GitHub release exist and match
    what was built (see [Publish an existing release](#publish-an-existing-release)). Publishing
@@ -33,6 +35,23 @@ The semantic-release toolchain is pinned in [`scripts/release/package.json`](scr
 and its lockfile, and installed with `npm ci --ignore-scripts`. To update it, change the versions
 in `package.json`, run `npm install --package-lock-only --ignore-scripts` in `scripts/release`,
 and commit both files.
+
+## Verify a release
+
+Every asset of a GitHub release made after v1.1.0 (the CLI binaries, the wheels, the sdist, the
+npm tarball and `SHA256SUMS`) has a signed [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance)
+attestation, stored by GitHub. It binds the file's SHA-256 to the workflow run that built it, the
+repository, the workflow file and the commit. Check a downloaded file with the GitHub CLI:
+
+```sh
+gh release download v1.1.1 -R maxgfr/pqbox -p 'pqbox-aarch64-apple-darwin' -p SHA256SUMS
+gh attestation verify pqbox-aarch64-apple-darwin -R maxgfr/pqbox
+gh attestation verify SHA256SUMS -R maxgfr/pqbox
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+`gh attestation verify` fails unless the file is byte for byte what a `maxgfr/pqbox` workflow
+attested. The npm package also carries npm's own provenance statement (`npm audit signatures`).
 
 ## One-time setup
 
