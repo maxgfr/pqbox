@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pqbox: hybrid post-quantum encryption and signatures for Rust, Python, JavaScript and the CLI</title>
+<meta name="description" content="pqbox is a post-quantum crypto toolkit with one Rust core: hybrid sealed boxes (ML-KEM-1024 + ECDH P-384), composite signatures (ML-DSA-87 + ECDSA P-384), AEAD, HKDF, HMAC, hashes and Argon2id, for Rust, Python, JavaScript and the command line.">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<link rel="canonical" href="https://maxgfr.github.io/pqbox/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d4ed8'/%3E%3Cpath d='M4 4h8v8H4z' fill='none' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">pqbox</a>
+    <nav class="site-nav" aria-label="Sections">
+      <ul>
+        <li><a href="#why">Why</a></li>
+        <li><a href="#suites">Suites</a></li>
+        <li><a href="#primitives">Primitives</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#quick-start">Quick start</a></li>
+        <li><a href="#integration">Integration</a></li>
+        <li><a href="#assurance">Assurance</a></li>
+        <li><a href="#threat-model">Threat model</a></li>
+        <li><a href="#links">Links</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero" id="top" aria-labelledby="title">
+  <div class="wrap">
+    <h1 id="title">pqbox</h1>
+    <p class="lead">Hybrid post-quantum encryption and signatures from one Rust core, for Rust,
+      Python, JavaScript and the command line.</p>
+    <p>Sealed boxes to a public key (ML-KEM-1024 + ECDH P-384), composite signatures
+      (ML-DSA-87 + ECDSA P-384), authenticated encryption, HKDF, HMAC, hashes and Argon2id, behind
+      one small API with a versioned wire format. pqbox implements no cryptographic primitive
+      itself: it composes pinned, published crates and adds only the hybrid combiners, the
+      composite signature framing and the wire format.</p>
+    <div class="actions">
+      <a class="button primary" href="#install">Install</a>
+      <a class="button secondary" href="https://github.com/maxgfr/pqbox">Source on GitHub</a>
+      <a class="button secondary" href="https://github.com/maxgfr/pqbox/blob/main/docs/INTEGRATION.md">Integration guide</a>
+    </div>
+
+    <div class="grid" role="list">
+      <div class="card" role="listitem">
+        <h3>One core, every platform</h3>
+        <ul>
+          <li>Rust: crate <a href="https://crates.io/crates/pqbox"><code>pqbox</code></a>, sans-IO, <code>#![forbid(unsafe_code)]</code></li>
+          <li>Python ≥ 3.10: <a href="https://pypi.org/project/pqbox/"><code>pqbox</code> on PyPI</a> (PyO3, abi3 wheels)</li>
+          <li>JavaScript / TypeScript: <a href="https://www.npmjs.com/package/pqbox"><code>pqbox</code> on npm</a> (WebAssembly, Node ≥ 20 and browsers, synchronous)</li>
+          <li>CLI: <a href="https://crates.io/crates/pqbox-cli"><code>pqbox-cli</code></a>, release binaries and <a href="https://github.com/maxgfr/homebrew-tap">Homebrew</a></li>
+        </ul>
+      </div>
+      <div class="card" role="listitem">
+        <h3>Safe defaults</h3>
+        <ul>
+          <li><code>pqbox-max</code> is the default suite, and the only one parsers accept unless the caller allows another</li>
+          <li>Every object carries its format version, type and suite</li>
+          <li>Random nonces are drawn for you; secrets are zeroized in Rust</li>
+        </ul>
+      </div>
+      <div class="card" role="listitem">
+        <h3>Same bytes everywhere</h3>
+        <p>Keys, sealed boxes and signatures made in one language open and verify in the others.
+          CI checks it with a cross-language interop matrix and frozen known answers in Rust,
+          Python and JavaScript.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="why" aria-labelledby="why-title">
+  <div class="wrap">
+    <h2 id="why-title">Why post-quantum, and why hybrid</h2>
+    <p><strong>Harvest now, decrypt later.</strong> No practical break of RSA or elliptic curves
+      is publicly known, and no cryptographically relevant quantum computer is known to exist.
+      Ciphertexts recorded today, however, can be decrypted whenever one appears. Data that must
+      stay confidential for years needs post-quantum key exchange now.</p>
+    <p><strong>Hybrid: secure if either part holds.</strong> Every suite pairs a post-quantum
+      algorithm with a classical one. KEM shared secrets go through a combiner, so recovering the
+      key means breaking every component. A composite signature verifies only if every component
+      signature verifies.</p>
+    <ul>
+      <li><strong>ML-KEM and ML-DSA</strong> (FIPS 203, FIPS 204) are the post-quantum part.</li>
+      <li><strong>ECDH and ECDSA on P-384</strong> are a classical stopgap: they protect against a
+        flaw in the young post-quantum algorithms or their implementations, and give no protection
+        against a quantum computer.</li>
+      <li>If elliptic-curve cryptography were broken outright, <code>pqbox-max</code> would still
+        rest on ML-KEM-1024 and ML-DSA-87; if lattices were broken, it would fall back to P-384
+        only. <code>pqbox-paranoid</code> adds code-based and hash-based components for that
+        case.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="suites" aria-labelledby="suites-title">
+  <div class="wrap">
+    <h2 id="suites-title">Suites</h2>
+    <p>A suite fixes every algorithm of a key, ciphertext, sealed box or signature, and is
+      recorded in its header, so objects from different suites can never be mixed.</p>
+    <div class="table-wrap">
+      <table>
+        <caption>The three suites</caption>
+        <thead>
+          <tr><th scope="col">Id</th><th scope="col">Suite</th><th scope="col">KEM</th><th scope="col">Signature</th><th scope="col">Use it for</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>0x02</code></td>
+            <th scope="row"><code>pqbox-max</code> (default)</th>
+            <td>ML-KEM-1024 + ECDH P-384</td>
+            <td>ML-DSA-87 + ECDSA P-384 (SHA-384)</td>
+            <td>Everything, unless a reason below applies</td>
+          </tr>
+          <tr>
+            <td><code>0x03</code></td>
+            <th scope="row"><code>pqbox-paranoid</code> (opt-in, experimental)</th>
+            <td>ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384</td>
+            <td>ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384</td>
+            <td>Archives and signatures meant to last decades, where a 1.3 MB public key and a 34 KB signature are acceptable</td>
+          </tr>
+          <tr>
+            <td><code>0x01</code></td>
+            <th scope="row"><code>xwing</code> (compat only)</th>
+            <td>X-Wing (ML-KEM-768 + X25519)</td>
+            <td>ML-DSA-65 + Ed25519</td>
+            <td>Interop with X-Wing tooling. Never the default</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><strong>Suite policy.</strong> Functions that read keys, ciphertexts, sealed boxes and
+        signatures accept <code>pqbox-max</code> only. Other suites are refused with
+        <code>SuiteNotAllowed</code> unless the caller allows them explicitly
+        (<code>SuitePolicy</code> in Rust, <code>allow_suites</code> in Python,
+        <code>allowSuites</code> in JavaScript, <code>--allow-suite</code> in the CLI), so an
+        attacker cannot steer a caller onto a suite it did not choose.</li>
+      <li><strong><code>pqbox-paranoid</code> is experimental</strong>: its SLH-DSA half comes from
+        <code>slh-dsa</code> 0.2.0-rc.5, a release candidate. The Rust crates build it only with the
+        <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
+      <li><strong>Combiners.</strong> The <code>pqbox-max</code> and <code>pqbox-paranoid</code> KEM
+        combiners are modeled on X-Wing but are pqbox's own, not IETF-standardized, with no
+        published security proof. Composite signatures follow the IETF composite ML-DSA draft
+        (draft-ietf-lamps-pq-composite-sigs-19, since published as RFC 10073) with pqbox's own
+        encodings; they do not interoperate with X.509 composite implementations.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="primitives" aria-labelledby="primitives-title">
+  <div class="wrap">
+    <h2 id="primitives-title">Primitives</h2>
+    <div class="table-wrap">
+      <table>
+        <caption>What pqbox provides</caption>
+        <thead>
+          <tr><th scope="col">Primitive</th><th scope="col">Construction</th><th scope="col">Notes</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Sealed box</th>
+            <td>Suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305</td>
+            <td>Encrypts to a public key with a fresh encapsulation per box. Anonymous: it does not authenticate the sender.</td>
+          </tr>
+          <tr>
+            <th scope="row">Composite signature</th>
+            <td>ML-DSA + ECDSA P-384 (or + SLH-DSA, or + Ed25519, by suite)</td>
+            <td>Valid only if every component verifies. Strongly unforgeable: ECDSA must be low-<code>s</code>, Ed25519 is verified strictly.</td>
+          </tr>
+          <tr>
+            <th scope="row">AEAD</th>
+            <td>XChaCha20-Poly1305 (default), AES-256-GCM</td>
+            <td>256-bit keys, random nonce per message, header authenticated with your AAD. AES-256-GCM's 96-bit nonce limits a key to about 2<sup>32</sup> messages.</td>
+          </tr>
+          <tr>
+            <th scope="row">KDF and MAC</th>
+            <td>HKDF-SHA-256, HMAC-SHA-256</td>
+            <td>HMAC tags are verified in constant time.</td>
+          </tr>
+          <tr>
+            <th scope="row">Hashes</th>
+            <td>SHA-256, SHA3-256, BLAKE3</td>
+            <td>32-byte digests.</td>
+          </tr>
+          <tr>
+            <th scope="row">Password hashing</th>
+            <td>Argon2id, PHC strings</td>
+            <td>64 MiB, 3 passes, 1 lane by default. Verification refuses costs above 256 MiB, 10 passes or 8 lanes before allocating anything.</td>
+          </tr>
+          <tr>
+            <th scope="row">Password key derivation</th>
+            <td>Argon2id (<code>derive_key</code>, RFC 9106, version 0x13)</td>
+            <td>A key of 16 to 64 bytes (32 by default) from a password and a stored salt of at least 16 bytes; same defaults and limits as password hashing. Matches other Argon2id implementations given the same inputs.</td>
+          </tr>
+          <tr>
+            <th scope="row">KEM</th>
+            <td>Encapsulate / decapsulate of each suite</td>
+            <td>For protocols that need a raw shared secret; applications use sealed boxes.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Every serialized object is <code>"PQB" ‖ version ‖ type ‖ suite ‖ body</code>; parsers
+      check exact lengths and reject unknown versions with <code>UnsupportedVersion</code>.
+      Errors carry a stable <code>code</code> such as <code>Decrypt</code>,
+      <code>BadSignature</code> or <code>SuiteNotAllowed</code> in every language.</p>
+  </div>
+</section>
+
+<section id="install" aria-labelledby="install-title">
+  <div class="wrap">
+    <h2 id="install-title">Install</h2>
+    <div class="code"><pre><code>cargo add pqbox                      <span class="c"># Rust library (--features paranoid for pqbox-paranoid)</span>
+pip install pqbox                    <span class="c"># Python ≥ 3.10</span>
+npm install pqbox                    <span class="c"># Node ≥ 20 and browsers</span>
+cargo install pqbox-cli              <span class="c"># the pqbox command</span>
+brew install maxgfr/tap/pqbox        <span class="c"># the pqbox command, from Homebrew</span></code></pre></div>
+    <p>Each <a href="https://github.com/maxgfr/pqbox/releases">GitHub release</a> also carries
+      prebuilt <code>pqbox</code> binaries for macOS and Linux (arm64, x86_64) with a
+      <code>SHA256SUMS</code> file. <code>pqbox selftest</code> checks an installed binary offline:
+      round trips, tamper refusal and frozen known answers.</p>
+    <p>The Rust examples also need an RNG: pqbox takes a caller-provided CSPRNG.</p>
+    <div class="code"><pre><code><span class="c"># Cargo.toml</span>
+[dependencies]
+pqbox = "1.1"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rand_core = "0.10"</code></pre></div>
+  </div>
+</section>
+
+<section id="quick-start" aria-labelledby="quick-start-title">
+  <div class="wrap">
+    <h2 id="quick-start-title">Quick start</h2>
+    <p>Seal and open, sign and verify, and encrypt with a password. Only <code>pqbox-max</code>
+      objects are accepted when reading, unless another suite is allowed explicitly.</p>
+
+    <div data-tabs="Language">
+      <section class="tabpanel" id="qs-python">
+        <h3 class="tab-heading">Python</h3>
+        <h4>Seal and open</h4>
+        <div class="code"><pre><code>import pqbox
+
+pk, sk = pqbox.kem_keygen()                  <span class="c"># pqbox-max</span>
+box = pqbox.seal(pk, b"hello")
+assert pqbox.open(sk, box) == b"hello"</code></pre></div>
+        <h4>Sign and verify</h4>
+        <div class="code"><pre><code>spk, ssk = pqbox.sign_keygen()
+sig = pqbox.sign(ssk, b"release v1.2.3")
+assert pqbox.verify(spk, b"release v1.2.3", sig)   <span class="c"># False if any component fails</span></code></pre></div>
+        <h4>Encrypt with a password</h4>
+        <div class="code"><pre><code>salt = pqbox.password_generate_salt()        <span class="c"># 16 bytes, store it with the ciphertext</span>
+key = pqbox.password_derive_key("correct horse battery staple", salt)
+aad = b"myapp/v1/notes"                      <span class="c"># app / format version / purpose</span>
+ct = pqbox.encrypt(key, b"secret", aad=aad)  <span class="c"># XChaCha20-Poly1305, random nonce</span>
+assert pqbox.decrypt(key, ct, aad=aad) == b"secret"</code></pre></div>
+      </section>
+
+      <section class="tabpanel" id="qs-js">
+        <h3 class="tab-heading">JavaScript</h3>
+        <h4>Seal and open</h4>
+        <div class="code"><pre><code>import { kemKeygen, seal, open } from "pqbox";
+
+const enc = new TextEncoder();
+const { publicKey, secretKey } = kemKeygen();     <span class="c">// pqbox-max</span>
+const box = seal(publicKey, enc.encode("hello"));
+console.log(new TextDecoder().decode(open(secretKey, box)));</code></pre></div>
+        <h4>Sign and verify</h4>
+        <div class="code"><pre><code>import { signKeygen, sign, verify } from "pqbox";
+
+const signer = signKeygen();
+const msg = new TextEncoder().encode("release v1.2.3");
+const sig = sign(signer.secretKey, msg);
+console.log(verify(signer.publicKey, msg, sig));  <span class="c">// true</span></code></pre></div>
+        <h4>Encrypt with a password</h4>
+        <div class="code"><pre><code>import { passwordGenerateSalt, passwordDeriveKey, encrypt, decrypt } from "pqbox";
+
+const salt = passwordGenerateSalt();              <span class="c">// store it with the ciphertext</span>
+const key = passwordDeriveKey("correct horse battery staple", salt);
+const aad = new TextEncoder().encode("myapp/v1/notes");
+const ct = encrypt(key, new TextEncoder().encode("secret"), { aad });
+const pt = decrypt(key, ct, { aad });             <span class="c">// throws PqboxError (code "Decrypt") on tampering</span></code></pre></div>
+      </section>
+
+      <section class="tabpanel" id="qs-rust">
+        <h3 class="tab-heading">Rust</h3>
+        <h4>Seal and open</h4>
+        <div class="code"><pre><code>use pqbox::{Suite, kem, seal};
+use rand_core::UnwrapErr;
+
+let mut rng = UnwrapErr(getrandom::SysRng);
+let recipient = kem::SecretKey::generate(Suite::default(), &amp;mut rng)?;   <span class="c">// pqbox-max</span>
+let sealed = seal::seal(recipient.public_key(), b"hello", &amp;mut rng)?;
+assert_eq!(*seal::open(&amp;recipient, &amp;sealed)?, b"hello");               <span class="c">// zeroized on drop</span></code></pre></div>
+        <h4>Sign and verify</h4>
+        <div class="code"><pre><code>use pqbox::sign;
+
+let signer = sign::SecretKey::generate(Suite::Max, &amp;mut rng)?;
+let sig = signer.sign(b"release v1.2.3", &amp;mut rng)?;
+
+<span class="c">// Received as bytes: the parsers accept pqbox-max only.</span>
+let pk = sign::PublicKey::from_bytes(&amp;signer.public_key().to_bytes())?;
+let sig = sign::Signature::from_bytes(&amp;sig.to_bytes())?;
+pk.verify(b"release v1.2.3", &amp;sig)?;                                      <span class="c">// Err(BadSignature) if any component fails</span></code></pre></div>
+        <h4>Encrypt with a password</h4>
+        <div class="code"><pre><code>use pqbox::{aead, password};
+
+let salt = password::generate_salt(&amp;mut rng);                               <span class="c">// store it with the ciphertext</span>
+let key = password::derive_key(b"correct horse battery staple", &amp;salt,
+                               password::Params::default(), password::DEFAULT_KEY_LEN)?;
+let aad = b"myapp/v1/notes";
+let ct = aead::encrypt(aead::Algorithm::default(), key.as_bytes(), b"secret", aad, &amp;mut rng)?;
+assert_eq!(*aead::decrypt(key.as_bytes(), &amp;ct, aad)?, b"secret");</code></pre></div>
+      </section>
+
+      <section class="tabpanel" id="qs-cli">
+        <h3 class="tab-heading">CLI</h3>
+        <h4>Seal and open</h4>
+        <div class="code"><pre><code>pqbox keygen kem -o alice                       <span class="c"># alice.pub, alice.sec (mode 0600), pqbox-max</span>
+pqbox seal --to alice.pub -i secret.txt -o secret.box
+pqbox open --key alice.sec -i secret.box</code></pre></div>
+        <h4>Sign and verify</h4>
+        <div class="code"><pre><code>pqbox keygen sign -o release
+pqbox sign --key release.sec -i dist.tar -o dist.tar.sig
+pqbox verify --key release.pub --sig dist.tar.sig -i dist.tar   <span class="c"># exit 0 if valid, 1 if not</span></code></pre></div>
+        <h4>Inspect and check</h4>
+        <div class="code"><pre><code>pqbox hash --alg blake3 -i dist.tar
+pqbox info alice.pub
+pqbox selftest                                   <span class="c"># offline; exit 0 if every check passes</span></code></pre></div>
+        <p>The CLI has no password-based encryption; use a library for it.</p>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section id="integration" aria-labelledby="integration-title">
+  <div class="wrap">
+    <h2 id="integration-title">Integration guide</h2>
+    <p>The <a href="https://github.com/maxgfr/pqbox/blob/main/docs/INTEGRATION.md">integration
+      guide</a> is the one way applications use pqbox, so that every app encrypts, signs and stores
+      keys the same way and one audit checklist covers them all. In short:</p>
+    <div class="table-wrap">
+      <table>
+        <caption>Which pqbox function for which job</caption>
+        <thead>
+          <tr><th scope="col">Job</th><th scope="col">Use</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Encrypt for a person, device or party</th><td>Sealed box to their <code>pqbox-max</code> public key; never a hand-built KEM + AEAD</td></tr>
+          <tr><th scope="row">Encrypt your own data at rest</th><td>AEAD (XChaCha20-Poly1305) with a key from <code>generate_key</code> and an AAD naming the app, format version and record</td></tr>
+          <tr><th scope="row">Encrypt with a password</th><td><code>derive_key</code> with a fresh <code>generate_salt()</code> stored next to the ciphertext, default costs, then AEAD</td></tr>
+          <tr><th scope="row">Store login passwords</th><td><code>password_hash</code> and <code>password_verify</code></td></tr>
+          <tr><th scope="row">Sign</th><td>Composite signatures, verified with the default suite policy, over a context-bound message</td></tr>
+          <tr><th scope="row">Hash, MAC, derive keys</th><td>SHA-256 / SHA3-256 / BLAKE3, HMAC-SHA-256, HKDF-SHA-256 with labels <code>"&lt;app&gt;/v&lt;N&gt;/&lt;purpose&gt;"</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>It also covers key storage (OS keychains, IndexedDB and its same-origin caveats),
+      zeroization and logging, version bytes in every stored format, constant-time comparisons,
+      what stays outside pqbox (TLS, WebRTC, Nostr, OAuth PKCE, TOTP, file formats) and how to
+      document it, the dependency policy, and an audit checklist.</p>
+  </div>
+</section>
+
+<section id="assurance" aria-labelledby="assurance-title">
+  <div class="wrap">
+    <h2 id="assurance-title">Built on established libraries, not hand-rolled</h2>
+    <p>Every algorithm comes from a published crate, pinned to an exact version. pqbox adds only
+      the hybrid combiners, the composite signature framing and the wire format.</p>
+    <div class="note" role="note">
+      <p><strong>Not independently audited.</strong> The post-quantum crates (<code>ml-kem</code>,
+        <code>ml-dsa</code>, <code>x-wing</code>, <code>slh-dsa</code>, a release candidate) come
+        from RustCrypto, which has not had them audited; <code>libcrux-ml-kem</code> is partly
+        formally verified (not for constant time) but has no public audit; and
+        <code>classic-mceliece-rust</code> is a community crate. pqbox itself has not been
+        audited.</p>
+    </div>
+
+    <h3>Upstream cryptography</h3>
+    <div class="table-wrap">
+      <table>
+        <caption>Crates the <code>pqbox</code> crate is built on</caption>
+        <thead>
+          <tr><th scope="col">Crate</th><th scope="col">Used for</th><th scope="col">Source</th><th scope="col">Implements</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row"><a href="https://crates.io/crates/libcrux-ml-kem">libcrux-ml-kem</a></th><td>ML-KEM-1024 (<code>pqbox-max</code>, <code>pqbox-paranoid</code>), portable build</td><td><a href="https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem">cryspen/libcrux</a></td><td><a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/ml-kem">ml-kem</a></th><td>ML-KEM-768 (inside X-Wing)</td><td><a href="https://github.com/RustCrypto/KEMs/tree/master/ml-kem">RustCrypto/KEMs</a></td><td><a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/x-wing">x-wing</a></th><td>X-Wing KEM (<code>xwing</code>)</td><td><a href="https://github.com/RustCrypto/KEMs/tree/master/x-wing">RustCrypto/KEMs</a></td><td><a href="https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/">draft-connolly-cfrg-xwing-kem</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/classic-mceliece-rust">classic-mceliece-rust</a></th><td>Classic McEliece 8192128 (<code>pqbox-paranoid</code>)</td><td><a href="https://github.com/Colfenor/classic-mceliece-rust">Colfenor/classic-mceliece-rust</a></td><td><a href="https://classic.mceliece.org/nist.html">NIST submission</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/ml-dsa">ml-dsa</a></th><td>ML-DSA-65 / ML-DSA-87</td><td><a href="https://github.com/RustCrypto/signatures/tree/master/ml-dsa">RustCrypto/signatures</a></td><td><a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/slh-dsa">slh-dsa</a></th><td>SLH-DSA-SHAKE-256s (<code>pqbox-paranoid</code>)</td><td><a href="https://github.com/RustCrypto/signatures/tree/master/slh-dsa">RustCrypto/signatures</a></td><td><a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/p384">p384</a></th><td>ECDH and ECDSA P-384</td><td><a href="https://github.com/RustCrypto/elliptic-curves/tree/master/p384">RustCrypto/elliptic-curves</a></td><td><a href="https://csrc.nist.gov/pubs/fips/186-5/final">FIPS 186-5</a>, <a href="https://csrc.nist.gov/pubs/sp/800/56/a/r3/final">SP 800-56A</a>, <a href="https://csrc.nist.gov/pubs/sp/800/186/final">SP 800-186</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/x25519-dalek">x25519-dalek</a></th><td>X25519 (inside X-Wing)</td><td><a href="https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek">dalek-cryptography</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc7748">RFC 7748</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/ed25519-dalek">ed25519-dalek</a></th><td>Ed25519 (<code>xwing</code> signatures)</td><td><a href="https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek">dalek-cryptography</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc8032">RFC 8032</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/chacha20poly1305">chacha20poly1305</a></th><td>XChaCha20-Poly1305</td><td><a href="https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305">RustCrypto/AEADs</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc8439">RFC 8439</a>, <a href="https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/">draft-irtf-cfrg-xchacha</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/aes-gcm">aes-gcm</a></th><td>AES-256-GCM</td><td><a href="https://github.com/RustCrypto/AEADs/tree/master/aes-gcm">RustCrypto/AEADs</a></td><td><a href="https://csrc.nist.gov/pubs/fips/197/final">FIPS 197</a>, <a href="https://csrc.nist.gov/pubs/sp/800/38/d/final">SP 800-38D</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/hkdf">hkdf</a></th><td>HKDF-SHA-256</td><td><a href="https://github.com/RustCrypto/KDFs/tree/master/hkdf">RustCrypto/KDFs</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc5869">RFC 5869</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/hmac">hmac</a></th><td>HMAC-SHA-256</td><td><a href="https://github.com/RustCrypto/MACs/tree/master/hmac">RustCrypto/MACs</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc2104">RFC 2104</a>, <a href="https://csrc.nist.gov/pubs/fips/198-1/final">FIPS 198-1</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/sha2">sha2</a></th><td>SHA-256, SHA-384, SHA-512</td><td><a href="https://github.com/RustCrypto/hashes/tree/master/sha2">RustCrypto/hashes</a></td><td><a href="https://csrc.nist.gov/pubs/fips/180-4/upd1/final">FIPS 180-4</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/sha3">sha3</a></th><td>SHA3-256 (combiners, fingerprints)</td><td><a href="https://github.com/RustCrypto/hashes/tree/master/sha3">RustCrypto/hashes</a></td><td><a href="https://csrc.nist.gov/pubs/fips/202/final">FIPS 202</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/blake3">blake3</a></th><td>BLAKE3</td><td><a href="https://github.com/BLAKE3-team/BLAKE3">BLAKE3-team/BLAKE3</a></td><td><a href="https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf">BLAKE3 specification</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/argon2">argon2</a></th><td>Argon2id, PHC strings</td><td><a href="https://github.com/RustCrypto/password-hashes/tree/master/argon2">RustCrypto/password-hashes</a></td><td><a href="https://www.rfc-editor.org/rfc/rfc9106">RFC 9106</a>, <a href="https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md">PHC string format</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/subtle">subtle</a></th><td>Constant-time comparisons</td><td><a href="https://github.com/dalek-cryptography/subtle">dalek-cryptography/subtle</a></td><td></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/zeroize">zeroize</a></th><td>Wiping secrets from memory</td><td><a href="https://github.com/RustCrypto/utils/tree/master/zeroize">RustCrypto/utils</a></td><td></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/getrandom">getrandom</a></th><td>The operating system's CSPRNG (CLI, bindings)</td><td><a href="https://github.com/rust-random/getrandom">rust-random/getrandom</a></td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The full list, with the CLI and binding crates, is in the
+      <a href="https://github.com/maxgfr/pqbox#upstream">README</a>;
+      <a href="https://github.com/maxgfr/pqbox/blob/main/docs/BACKENDS.md">docs/BACKENDS.md</a>
+      compares the backends with the alternatives.</p>
+
+    <h3>Tests</h3>
+    <ul>
+      <li><strong>Official vectors only</strong>, listed with their exact revisions in
+        <a href="https://github.com/maxgfr/pqbox/blob/main/crates/pqbox-core/tests/vectors/README.md">tests/vectors</a>:
+        <a href="https://github.com/usnistgov/ACVP-Server">NIST ACVP</a> (SLH-DSA),
+        <a href="https://github.com/C2SP/wycheproof">Wycheproof</a> (AEADs, HKDF, HMAC, Ed25519,
+        X25519, P-384, ML-KEM, ML-DSA), the
+        <a href="https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/blob/main/spec/test-vectors.json">X-Wing draft vectors</a>,
+        the IETF LAMPS examples for <a href="https://github.com/lamps-wg/kyber-certificates">ML-KEM</a>
+        and <a href="https://github.com/lamps-wg/dilithium-certificates">ML-DSA</a>, and the RFC
+        vectors.</li>
+      <li><strong>Frozen known answers</strong> for the combiners, sealed boxes and composite
+        signatures of every suite, generated once and checked in Rust, Python and
+        JavaScript.</li>
+      <li><strong>Negative tests</strong> for every suite: truncation, extension, bit flips in
+        every field, wrong version, suite or type bytes, degenerate points, each signature
+        component failing on its own.</li>
+      <li><strong>Fuzzing</strong> (cargo-fuzz) of every parser and of round trips, run in CI on
+        every change, plus property tests.</li>
+      <li><strong>Cross-language interop</strong>: keys from Rust, Python and JavaScript seal and
+        sign for each other in every suite.</li>
+      <li><strong>Lints</strong>: <code>#![forbid(unsafe_code)]</code>; <code>unwrap</code>,
+        <code>expect</code>, panics and slice indexing denied outside tests; pedantic clippy.</li>
+    </ul>
+
+    <h3>Supply chain</h3>
+    <ul>
+      <li><strong>Trusted publishing.</strong> crates.io, PyPI and npm releases are published from
+        GitHub Actions with short-lived OIDC tokens, from environments restricted to
+        <code>main</code>. No registry token is stored in the repository.</li>
+      <li><strong>Provenance.</strong> The npm package is published with provenance. Each GitHub
+        release lists a <code>SHA256SUMS</code> for its binaries, wheels and npm tarball, and the
+        binaries are checked to pass <code>pqbox selftest</code> before release.</li>
+      <li><strong>Pinned dependencies.</strong> Every cryptographic crate is pinned to an exact
+        version (<code>=</code>), GitHub Actions are pinned by commit SHA, and the release
+        tooling is installed from a lockfile.</li>
+      <li><strong>Update cooldown.</strong> Dependabot proposes a new version only three days
+        after it is published (security updates excepted), so a compromised release has time to
+        be noticed and yanked.</li>
+      <li><strong>Watch.</strong> <code>cargo-deny</code> and <code>cargo-audit</code> run in CI,
+        and a weekly upstream watch reports advisories and new releases of the pinned
+        crates.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="threat-model" aria-labelledby="threat-title">
+  <div class="wrap">
+    <h2 id="threat-title">Threat model, in short</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Protected</h3>
+        <ul>
+          <li>Ciphertexts recorded today against a future quantum computer</li>
+          <li>A break of one family of assumptions, while the suite keeps a component outside it</li>
+          <li>Hostile bytes given as keys, ciphertexts, boxes or signatures (exact-length parsers, fuzzed)</li>
+          <li>Suite downgrade and cross-suite confusion</li>
+          <li>Secrets in Rust memory (zeroized, redacted in <code>Debug</code>)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Not protected</h3>
+        <ul>
+          <li>Bugs in unaudited implementations, pqbox's included</li>
+          <li>The <code>pqbox-max</code> and <code>pqbox-paranoid</code> combiners have no published proof</li>
+          <li>Sealed boxes do not authenticate the sender</li>
+          <li>Side channels beyond the underlying crates' claims; constant time is not guaranteed in JavaScript or WebAssembly</li>
+          <li>JavaScript and Python memory cannot be wiped</li>
+          <li>A broken system RNG; key management; metadata such as sizes</li>
+        </ul>
+      </div>
+    </div>
+    <p>Read the full <a href="https://github.com/maxgfr/pqbox/blob/main/THREAT_MODEL.md">THREAT_MODEL.md</a>,
+      and report vulnerabilities privately as described in
+      <a href="https://github.com/maxgfr/pqbox/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+  </div>
+</section>
+
+<section id="links" aria-labelledby="links-title">
+  <div class="wrap">
+    <h2 id="links-title">Links</h2>
+    <ul class="links">
+      <li><a href="https://github.com/maxgfr/pqbox">Source code on GitHub</a></li>
+      <li><a href="https://github.com/maxgfr/pqbox/releases">Releases and binaries</a></li>
+      <li><a href="https://crates.io/crates/pqbox">crates.io: pqbox</a></li>
+      <li><a href="https://crates.io/crates/pqbox-cli">crates.io: pqbox-cli</a></li>
+      <li><a href="https://docs.rs/pqbox">API documentation on docs.rs</a></li>
+      <li><a href="https://pypi.org/project/pqbox/">PyPI: pqbox</a></li>
+      <li><a href="https://www.npmjs.com/package/pqbox">npm: pqbox</a></li>
+      <li><a href="https://github.com/maxgfr/homebrew-tap">Homebrew tap: maxgfr/tap</a></li>
+      <li><a href="https://github.com/maxgfr/pqbox/blob/main/docs/INTEGRATION.md">Integration guide</a></li>
+      <li><a href="https://github.com/maxgfr/pqbox/blob/main/THREAT_MODEL.md">Threat model</a></li>
+      <li><a href="https://github.com/maxgfr/pqbox/blob/main/SECURITY.md">Security policy</a></li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>pqbox is released under the <a href="https://github.com/maxgfr/pqbox/blob/main/LICENSE">MIT license</a>, © maxgfr.</p>
+    <p>This page loads no external resources and sets no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>
