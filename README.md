@@ -14,6 +14,10 @@ wire format.
 - **Python:** package `pqbox` on PyPI, built with PyO3 (abi3, Python ≥ 3.10).
 - **JavaScript / TypeScript:** package `pqbox` on npm, built with WebAssembly (Node ≥ 20 and browsers, ESM, synchronous API).
 
+Website: <https://maxgfr.github.io/pqbox/>. Applications that use pqbox follow one integration
+guide, [`docs/INTEGRATION.md`](docs/INTEGRATION.md): which function for which job, labels and
+format versions, key storage, and an audit checklist.
+
 ## Suites
 
 Every key, ciphertext, sealed box and signature records its suite in its header, so objects from
