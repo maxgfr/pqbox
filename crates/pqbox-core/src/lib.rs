@@ -1,8 +1,9 @@
 //! # pqbox
 //!
-//! A post-quantum crypto toolkit built only from RustCrypto (and, for Classic McEliece,
-//! `classic-mceliece-rust`) crates. It implements no primitive itself: it composes pinned crates,
-//! defines hybrid combiners and a versioned wire format.
+//! A post-quantum crypto toolkit built from RustCrypto crates, Cryspen's formally verified
+//! `libcrux-ml-kem` (ML-KEM-1024) and, for Classic McEliece, `classic-mceliece-rust`. It
+//! implements no primitive itself: it composes pinned crates, defines hybrid combiners and a
+//! versioned wire format.
 //!
 //! Three suites ([`Suite`]):
 //!

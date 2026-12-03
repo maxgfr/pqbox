@@ -5,8 +5,9 @@ hybrid key encapsulation, sealed boxes, composite signatures, authenticated encr
 derivation, hashing and password hashing.
 
 pqbox implements no cryptographic primitive itself. Every algorithm comes from a pinned crate,
-mostly from [RustCrypto](https://github.com/RustCrypto), plus `classic-mceliece-rust` for Classic
-McEliece. pqbox only adds the hybrid combiners, the composite signature framing and a versioned
+mostly from [RustCrypto](https://github.com/RustCrypto), plus Cryspen's formally verified
+[libcrux](https://github.com/cryspen/libcrux) for ML-KEM-1024 and `classic-mceliece-rust` for
+Classic McEliece. pqbox only adds the hybrid combiners, the composite signature framing and a versioned
 wire format.
 
 - **Rust:** crate [`pqbox`](crates/pqbox-core) (sans-IO, `#![forbid(unsafe_code)]`) and the CLI [`pqbox-cli`](crates/pqbox-cli).
@@ -87,7 +88,8 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-768 / ML-KEM-1024 (FIPS 203) | `ml-kem` 0.3.4 |
+| KEM | ML-KEM-1024 (FIPS 203), in `pqbox-max` and `pqbox-paranoid` | `libcrux-ml-kem` 0.0.12 (portable build) |
+| KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 |
@@ -117,7 +119,7 @@ show orders of magnitude, not guarantees.
 | Suite | KEM keygen | Encapsulate | Decapsulate | Seal 1 KiB | Open 1 KiB | Sign keygen | Sign | Verify |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `xwing` | 53 µs | 50 µs | 80 µs | 54 µs | 83 µs | 264 µs | 378 µs | 61 µs |
-| `pqbox-max` | 401 µs | 733 µs | 759 µs | 738 µs | 763 µs | 730 µs | 775 µs | 446 µs |
+| `pqbox-max` | 311 µs | 607 µs | 642 µs | 595 µs | 601 µs | 730 µs | 775 µs | 446 µs |
 | `pqbox-paranoid` | 966.99 ms | 1.13 ms | 62.03 ms | 2.37 ms | 62.98 ms | 37.48 ms | 435.01 ms | 1.06 ms |
 
 Paranoid KEM key generation varies a lot from run to run (0.74 s to 1.20 s here), because Classic
@@ -290,7 +292,10 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
 
 - **The post-quantum crates are not independently audited.** `ml-kem`, `ml-dsa`, `x-wing` and
   `slh-dsa` (a release candidate) come from RustCrypto, which has not had them audited, and
-  `classic-mceliece-rust` is a community crate. pqbox itself has not been audited either.
+  `classic-mceliece-rust` is a community crate. `libcrux-ml-kem` (ML-KEM-1024) is partly formally
+  verified (panic freedom and functional correctness of most of its code, not constant time; see
+  [docs/BACKENDS.md](docs/BACKENDS.md)) but has no public audit either. pqbox itself has not been
+  audited.
 - **Why bother now: harvest now, decrypt later.** No practical break of RSA is publicly known, and
   no cryptographically relevant quantum computer is known to exist. Data recorded today, however,
   can be decrypted whenever one appears. Hybrids protect it against that while keeping a classical
@@ -317,13 +322,15 @@ pqbox stands on these projects. The versions are pinned in the `Cargo.toml` file
 `=`, for every cryptographic crate); Dependabot proposes updates, and a weekly
 [upstream watch](.github/workflows/upstream-watch.yml) reports advisories, new releases and
 alternatives ([`scripts/watch/`](scripts/watch)). [`docs/BACKENDS.md`](docs/BACKENDS.md) compares
-the RustCrypto backends with libcrux and AWS-LC.
+the backends with the alternatives (RustCrypto, libcrux and AWS-LC), and explains the move of
+ML-KEM-1024 to libcrux.
 
 ### Cryptography (crate `pqbox`)
 
 | Crate | Purpose | Repository | crates.io | Implements |
 |---|---|---|---|---|
-| `ml-kem` | ML-KEM-768 / ML-KEM-1024 | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | [ml-kem](https://crates.io/crates/ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
+| `libcrux-ml-kem` | ML-KEM-1024 (`pqbox-max`, `pqbox-paranoid`), portable build; formally verified with [hax](https://github.com/cryspen/hax) and F* ([verification status](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/verification_status.md)) | [cryspen/libcrux](https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem) | [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
+| `ml-kem` | ML-KEM-768 (inside X-Wing) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | [ml-kem](https://crates.io/crates/ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
 | `x-wing` | X-Wing KEM (`xwing` suite) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/x-wing) | [x-wing](https://crates.io/crates/x-wing) | [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) |
 | `classic-mceliece-rust` | Classic McEliece 8192128 (`paranoid`) | [Colfenor/classic-mceliece-rust](https://github.com/Colfenor/classic-mceliece-rust) | [classic-mceliece-rust](https://crates.io/crates/classic-mceliece-rust) | [Classic McEliece NIST submission](https://classic.mceliece.org/nist.html) |
 | `ml-dsa` | ML-DSA-65 / ML-DSA-87 | [RustCrypto/signatures](https://github.com/RustCrypto/signatures/tree/master/ml-dsa) | [ml-dsa](https://crates.io/crates/ml-dsa) | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) |

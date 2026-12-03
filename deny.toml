@@ -6,6 +6,21 @@ all-features = true
 # The unpublished backend comparison (bench/compare: libcrux, aws-lc-rs) ships nowhere; its
 # dependencies are not pqbox's. Everything that is published or bundled is still checked.
 exclude = ["pqbox-bench-compare"]
+# The targets pqbox ships or is commonly built for: the CLI binaries, the Python wheels, the npm
+# package and the crate. Listing them leaves out dependencies behind custom cfgs that no real build
+# sets: libcrux's `cfg(hax)` (its proof tooling, which pulls the unmaintained proc-macro-error2)
+# and `cfg(valgrind_ct_test)` (a Valgrind binding whose build needs ISC-licensed libloading).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
 
 [advisories]
 # Any vulnerability fails the build; unmaintained crates are reported for direct and transitive

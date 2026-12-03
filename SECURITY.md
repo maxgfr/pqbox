@@ -28,7 +28,7 @@ In scope:
 - the CLI;
 - the build and release pipeline.
 
-Bugs in the underlying cryptographic crates (RustCrypto, `classic-mceliece-rust`) should be
+Bugs in the underlying cryptographic crates (RustCrypto, libcrux, `classic-mceliece-rust`) should be
 reported to those projects as well. pqbox will pin a fixed version as soon as one exists.
 
 [THREAT_MODEL.md](THREAT_MODEL.md) describes what pqbox does and does not protect against.

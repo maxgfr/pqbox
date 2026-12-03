@@ -10,8 +10,9 @@ general = ["aws-lc-rs", "oqs", "ring"]
 
 [[primitive]]
 name = "ML-KEM"
-current = "ml-kem"
-candidates = ["libcrux-ml-kem", "aws-lc-rs", "pqcrypto-mlkem", "oqs"]
+# libcrux-ml-kem for ML-KEM-1024; ml-kem for the ML-KEM-768 inside X-Wing (the x-wing crate's own).
+current = ["libcrux-ml-kem", "ml-kem"]
+candidates = ["aws-lc-rs", "pqcrypto-mlkem", "oqs"]
 
 [[primitive]]
 name = "ML-DSA"

@@ -63,15 +63,20 @@ updates:
           - getrandom
           - base64ct
           - crypto-common
+      # Cryspen's libcrux: libcrux-ml-kem (ML-KEM-1024 in pqbox), the crates it pins exactly, and
+      # libcrux-ml-dsa of the backend comparison, kept on the same release. Every 0.0.x bump is
+      # breaking, so dependabot-automerge.yml always leaves these for review.
+      libcrux:
+        patterns:
+          - libcrux-*
       # Must match the wasm-bindgen CLI pinned in ci.yml and release.yml: always reviewed.
       wasm-bindgen:
         patterns:
           - wasm-bindgen
           - js-sys
-      # The unpublished backend comparison in bench/compare.
+      # The unpublished backend comparison in bench/compare (its libcrux crates are in libcrux).
       bench-compare:
         patterns:
-          - libcrux-*
           - aws-lc-*
       dev-tooling:
         dependency-type: development

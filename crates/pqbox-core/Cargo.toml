@@ -18,7 +18,10 @@ path = "src/lib.rs"
 
 [dependencies]
 x-wing = { version = "=0.1.1", features = ["zeroize"] }
-ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
+# ML-KEM-1024 (pqbox-max, pqbox-paranoid): Cryspen's formally verified libcrux, portable code only
+# (no `simd128`/`simd256`), which also builds for wasm32-unknown-unknown. X-Wing keeps RustCrypto's
+# `ml-kem`, which the `x-wing` crate is built on.
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem1024"] }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
@@ -50,6 +53,8 @@ paranoid = ["dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]
 all-features = true
 
 [dev-dependencies]
+# RustCrypto's ML-KEM, which `x-wing` uses, checked directly against the official vectors.
+ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

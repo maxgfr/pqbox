@@ -1,7 +1,7 @@
 # pqbox (Python)
 
 Python bindings of [pqbox](https://github.com/maxgfr/pqbox), a post-quantum crypto toolkit with a
-Rust core that wraps RustCrypto crates. One `abi3` wheel per platform supports CPython 3.10 and later.
+Rust core that wraps RustCrypto crates and Cryspen's libcrux ML-KEM. One `abi3` wheel per platform supports CPython 3.10 and later.
 
 ```sh
 pip install pqbox

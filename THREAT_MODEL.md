@@ -127,6 +127,9 @@ For everything else, use `pqbox-max`.
 
 - **Unaudited implementations.** The post-quantum crates have not been independently audited:
   - `ml-kem`, `ml-dsa` and `x-wing` (RustCrypto);
+  - `libcrux-ml-kem` (Cryspen), whose formal verification covers panic freedom and functional
+    correctness of most of its code but not constant time or its `ind_cpa` and sampling modules
+    ([docs/BACKENDS.md](docs/BACKENDS.md));
   - `slh-dsa`, which is a release candidate;
   - `classic-mceliece-rust`, a community crate.
 

@@ -296,6 +296,32 @@ macro_rules! mlkem_test {
 mlkem_test!(mlkem_768, ml_kem::MlKem768, "mlkem_768_test.json");
 mlkem_test!(mlkem_1024, ml_kem::MlKem1024, "mlkem_1024_test.json");
 
+/// The ML-KEM-1024 key generation and decapsulation vectors again, through libcrux's portable
+/// code, which `pqbox-max` and `pqbox-paranoid` use (RustCrypto's `ml-kem` above is X-Wing's).
+#[test]
+fn mlkem_1024_libcrux() {
+    use libcrux_ml_kem::mlkem1024::{MlKem1024Ciphertext, portable};
+    let file = load("mlkem_1024_test.json");
+    let n = each(&file, |_, t, result| {
+        let id = &t["tcId"];
+        let Ok(seed) = <[u8; 64]>::try_from(&hex(s(t, "seed"))[..]) else {
+            assert_eq!(result, "invalid", "tcId {id}");
+            return;
+        };
+        let kp = portable::generate_key_pair(seed);
+        let ek_ok = kp.pk()[..] == hex(s(t, "ek"))[..];
+        let c = hex(s(t, "c"));
+        let k_ok = MlKem1024Ciphertext::try_from(&c[..])
+            .is_ok_and(|ct| portable::decapsulate(kp.private_key(), &ct)[..] == hex(s(t, "K"))[..]);
+        match result {
+            "valid" => assert!(ek_ok && k_ok, "tcId {id}"),
+            "invalid" => assert!(!(ek_ok && k_ok), "tcId {id}"),
+            _ => {}
+        }
+    });
+    assert!(n > 100);
+}
+
 /// `(public key, message, context, signature) -> valid`.
 type MlDsaVerify = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
 

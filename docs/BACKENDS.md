@@ -1,11 +1,13 @@
 # Backends: RustCrypto, libcrux and AWS-LC
 
-pqbox takes ML-KEM, ML-DSA and P-384 from RustCrypto (`ml-kem`, `ml-dsa`, `p384`). This page
+pqbox took ML-KEM, ML-DSA and P-384 from RustCrypto (`ml-kem`, `ml-dsa`, `p384`). This page
 measures them against the two other serious Rust options, Cryspen's
 [libcrux](https://github.com/cryspen/libcrux) and AWS's
 [aws-lc-rs](https://github.com/aws/aws-lc-rs) (AWS-LC behind a Rust API), and compares what is
-known about each one's assurance. It is a measurement, not a migration: pqbox's dependencies do not
-change.
+known about each one's assurance. Following its recommendation, ML-KEM-1024 (`pqbox-max`,
+`pqbox-paranoid`) moved to `libcrux-ml-kem` in pqbox 1.1.0; see
+[Migration: ML-KEM-1024 on libcrux](#migration-ml-kem-1024-on-libcrux). ML-DSA and P-384 stay on
+RustCrypto.
 
 The benchmarks live in [`bench/compare`](../bench/compare), an unpublished workspace member (it is
 in no release, and `deny.toml` leaves it out of `cargo deny`):
@@ -53,8 +55,8 @@ Notes on the numbers:
 - Signing time varies with ML-DSA's rejection loop, which is why ML-DSA-87 signing can come out no
   slower than ML-DSA-65 in one run.
 - libcrux has no P-384.
-- **What matters for pqbox:** a `pqbox-max` encapsulation takes about 733 µs (README), and the
-  P-384 ECDH half is about 575 µs of it. Moving ML-KEM to the fastest backend would save about
+- **What matters for pqbox:** a `pqbox-max` encapsulation took about 615 µs before the move to
+  libcrux, and the P-384 ECDH half is about 575 µs of it. Moving ML-KEM to the fastest backend would save about
   30 µs. Moving P-384 to AWS-LC would save about 470 µs. The same holds for signing: ECDSA P-384
   (305 µs) and ML-DSA-87 (564 µs) are the two big costs.
 
@@ -170,12 +172,49 @@ build for that target.
 - OpenSSH and NSS use C code generated from libcrux, not the Rust crate that pqbox would depend on.
   Whether a given Firefox release ships that NSS version was not checked.
 
+## Migration: ML-KEM-1024 on libcrux
+
+Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/crates/libcrux-ml-kem)
+0.0.12, pinned with `=`, with default features off and only `mlkem1024` on.
+
+- **Portable code only.** pqbox calls `libcrux_ml_kem::mlkem1024::portable` directly, so it runs
+  the verified portable code whatever features a build enables (bench/compare turns on
+  `simd128`/`simd256` in workspace test builds). This build also compiles for
+  `wasm32-unknown-unknown`, which the npm package needs, and pulls in no `getrandom`.
+- **X-Wing stays on RustCrypto `ml-kem`.** The `x-wing` 0.1.1 crate is built on `ml-kem` and has no
+  pluggable backend, so the ML-KEM-768 inside the `xwing` suite is unchanged.
+- **Same bytes.** The stored ML-KEM secret is still the 64-byte FIPS 203 seed `d ‖ z`; pqbox expands
+  it with `generate_key_pair(seed)` and keeps libcrux's expanded key in a wrapper that zeroizes it
+  on drop (libcrux's key types do not). Encapsulation draws the 32-byte `m` from the caller's RNG
+  in one call, as `ml-kem` did. The frozen `tests/vectors/pqbox` KATs, the IETF LAMPS ML-KEM-1024
+  example, the Wycheproof encapsulation vectors (through pqbox's own key parser, including the
+  FIPS 203 modulus check) and the Wycheproof key generation and decapsulation vectors (run against
+  libcrux directly as well) all pass unchanged: keys, ciphertexts and shared secrets are
+  byte-identical, and the wire format did not change.
+
+Timings on the machine above (`cargo bench -p pqbox`, medians, 2026-12-03), with RustCrypto
+`ml-kem` 0.3.4 before and portable `libcrux-ml-kem` 0.0.12 after:
+
+| `pqbox-max` | Before | After |
+|---|---:|---:|
+| KEM keygen | 336.6 µs | 311.5 µs |
+| Encapsulate | 615.0 µs | 607.0 µs |
+| Decapsulate | 622.8 µs | 642.4 µs |
+| Seal 1 KiB | 630.8 µs | 595.5 µs |
+| Open 1 KiB | 660.5 µs | 601.3 µs |
+
+The ML-KEM-1024 share of these operations is 40 to 55 µs with `ml-kem` and 12 to 16 µs with portable
+libcrux (see Measurements); the rest is P-384, so the gain is small and within the run-to-run noise
+of the laptop (the after runs were taken on a busier machine, and decapsulation came out slower in
+one of them). The `xwing` suite did not change (keygen 51.0 µs before, 53.6 µs after). The reason
+for the move is assurance, not speed.
+
 ## Recommendation
 
 pqbox ranks safety first, then performance, and must keep building for WebAssembly.
 
-- **ML-KEM: move to `libcrux-ml-kem` when the next breaking release allows, built without
-  `simd128`.**
+- **ML-KEM: move to `libcrux-ml-kem`, built without `simd128`.** Done for ML-KEM-1024 in pqbox
+  1.1.0, without a breaking release, since the bytes do not change (see the migration section).
   - It is the only wasm-capable backend with machine-checked proofs: panic freedom and
     correctness of the high-level code, and of the portable and AVX2 arithmetic.
   - The same code is deployed in OpenSSH, NSS and Signal.

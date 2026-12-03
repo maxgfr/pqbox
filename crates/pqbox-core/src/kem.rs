@@ -3,11 +3,17 @@
 //! | Suite | Components | Combiner |
 //! |---|---|---|
 //! | `xwing` (compat) | X-Wing: ML-KEM-768 + X25519 (`x-wing` crate) | X-Wing's own (IETF draft) |
-//! | `pqbox-max` (default) | ML-KEM-1024 (`ml-kem`) + ECDH P-384 (`p384`) | `SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")` |
+//! | `pqbox-max` (default) | ML-KEM-1024 (`libcrux-ml-kem`, portable) + ECDH P-384 (`p384`) | `SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")` |
 //! | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 (`classic-mceliece-rust`) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_mceliece ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ SHA3-256(ct_mlkem) ‖ SHA3-256(ct_mceliece) ‖ "pqbox/v1/kem-paranoid")` |
 //!
 //! The `pqbox-max` and `pqbox-paranoid` combiners are modeled on X-Wing but are not
 //! IETF-standardized. No post-quantum algorithm is implemented here: only the combiners.
+//!
+//! ML-KEM-1024 comes from Cryspen's formally verified `libcrux-ml-kem`, always through its
+//! portable code (the module `mlkem1024::portable`, whatever features the build enables). The
+//! ML-KEM-768 inside X-Wing comes from RustCrypto's `ml-kem`, which the `x-wing` crate is built on.
+//! Both implement FIPS 203 exactly, so keys, ciphertexts and shared secrets do not depend on the
+//! backend.
 //!
 //! Wire format (version 2), after the six-byte header (`kind`, `suite`):
 //!
@@ -29,12 +35,12 @@
 //! cannot be checked this way; a corrupted McEliece secret key makes `open` fail with
 //! [`Error::Decrypt`].)
 
-use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem1024};
+use libcrux_ml_kem::mlkem1024::{MlKem1024Ciphertext, MlKem1024PrivateKey, MlKem1024PublicKey, portable as mlkem1024};
 use p384::elliptic_curve::Generate;
 use p384::elliptic_curve::sec1::ToSec1Point;
 use sha3::{Digest, Sha3_256};
-use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, TryDecapsulate};
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, KeyExport, TryDecapsulate};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::format::{self, Kind, VERSION_2, fields};
 use crate::{Error, Result, Rng, Suite, SuitePolicy};
@@ -141,8 +147,27 @@ impl core::fmt::Debug for SharedSecret {
     }
 }
 
-type MlEk = ml_kem::EncapsulationKey<MlKem1024>;
-type MlDk = ml_kem::DecapsulationKey<MlKem1024>;
+type MlEk = MlKem1024PublicKey;
+
+/// An ML-KEM-1024 decapsulation key (the expanded FIPS 203 `dk`, as libcrux keeps it), zeroized
+/// on drop: libcrux's key types do not zeroize themselves.
+struct MlDk(MlKem1024PrivateKey);
+
+impl Zeroize for MlDk {
+    fn zeroize(&mut self) {
+        // `IndexMut<RangeFrom<usize>>` is libcrux's mutable view of the key bytes; `0..` cannot
+        // panic.
+        core::ops::IndexMut::index_mut(&mut self.0, 0..).zeroize();
+    }
+}
+
+impl Drop for MlDk {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for MlDk {}
 
 #[derive(Clone)]
 enum PkInner {
@@ -186,9 +211,21 @@ fn fingerprint(suite: Suite, raw: &[u8]) -> [u8; FINGERPRINT_LEN] {
     Sha3_256::new().chain_update(header).chain_update(raw).finalize().into()
 }
 
+/// Parses an ML-KEM-1024 encapsulation key, with the FIPS 203 modulus check (section 7.2).
 fn mlkem_ek(raw: &[u8]) -> Result<Box<MlEk>> {
-    let key = ml_kem::Key::<MlEk>::try_from(raw).map_err(|_| Error::InvalidLength("ML-KEM-1024 public key"))?;
-    MlEk::new(&key).map(Box::new).map_err(|_| Error::InvalidKey)
+    let key = MlEk::try_from(raw).map_err(|_| Error::InvalidLength("ML-KEM-1024 public key"))?;
+    if !mlkem1024::validate_public_key(&key) {
+        return Err(Error::InvalidKey);
+    }
+    Ok(Box::new(key))
+}
+
+/// ML-KEM-1024 encapsulation. Draws the 32-byte message `m` from `rng` in one call, as RustCrypto's
+/// `ml-kem` did, so a seeded RNG gives the same ciphertext as before.
+fn mlkem_encapsulate<R: Rng + ?Sized>(ek: &MlEk, rng: &mut R) -> (MlKem1024Ciphertext, Zeroizing<[u8; 32]>) {
+    let m = Zeroizing::new(crate::random::<32, R>(rng));
+    let (ct, ss) = mlkem1024::encapsulate(ek, *m);
+    (ct, Zeroizing::new(ss))
 }
 
 /// Parses an uncompressed SEC1 P-384 point: on the curve, not the identity.
@@ -318,40 +355,38 @@ impl PublicKey {
                 ))
             }
             PkInner::Max { ml, ec } => {
-                let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
-                let ss_m = Zeroizing::new(ss_m);
+                let (ct_m, ss_m) = mlkem_encapsulate(ml, rng);
                 let (ct_x, ss_x) = p384_encapsulate(ec, rng);
                 let pk_x = p384_encode(ec);
-                let ss = combine_max(&ss_m, &ss_x, &ct_x, &pk_x);
+                let ss = combine_max(&*ss_m, &ss_x, &ct_x, &pk_x);
                 Ok((
                     Ciphertext {
                         suite: self.suite,
-                        raw: [ct_m.as_slice(), &ct_x].concat(),
+                        raw: [ct_m.as_ref(), &ct_x].concat(),
                     },
                     ss,
                 ))
             }
             #[cfg(feature = "paranoid")]
             PkInner::Paranoid { ml, mce, ec } => {
-                let (ct_m, ss_m) = ml.encapsulate_with_rng(rng);
-                let ss_m = Zeroizing::new(ss_m);
+                let (ct_m, ss_m) = mlkem_encapsulate(ml, rng);
                 let mce_pk = classic_mceliece_rust::PublicKey::from(mce.clone());
                 let (ct_c, ss_c) = classic_mceliece_rust::encapsulate_boxed(&mce_pk, &mut Rng06(rng));
                 let (ct_x, ss_x) = p384_encapsulate(ec, rng);
                 let pk_x = p384_encode(ec);
                 let ss = combine_paranoid(
-                    &ss_m,
+                    &*ss_m,
                     ss_c.as_array(),
                     &ss_x,
                     &ct_x,
                     &pk_x,
-                    ct_m.as_slice(),
+                    ct_m.as_ref(),
                     ct_c.as_array(),
                 );
                 Ok((
                     Ciphertext {
                         suite: self.suite,
-                        raw: [ct_m.as_slice(), ct_c.as_array(), &ct_x].concat(),
+                        raw: [ct_m.as_ref(), ct_c.as_array(), &ct_x].concat(),
                     },
                     ss,
                 ))
@@ -527,13 +562,13 @@ impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
 #[cfg(feature = "paranoid")]
 impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
 
-fn mlkem_dk(seed: &[u8]) -> Result<Box<MlDk>> {
-    let seed = Zeroizing::new(ml_kem::Seed::try_from(seed).map_err(|_| Error::InvalidLength("KEM secret key"))?);
-    Ok(Box::new(MlDk::from_seed(*seed)))
-}
-
-fn mlkem_ek_bytes(dk: &MlDk) -> Vec<u8> {
-    dk.encapsulation_key().to_bytes().to_vec()
+/// Expands an ML-KEM-1024 seed `d ‖ z` (FIPS 203 `ML-KEM.KeyGen_internal`) into the
+/// decapsulation key and the bytes of the encapsulation key.
+fn mlkem_keypair(seed: &[u8]) -> Result<(Box<MlDk>, Vec<u8>)> {
+    let seed: Zeroizing<[u8; MLKEM_SEED_LEN]> =
+        Zeroizing::new(seed.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
+    let (dk, ek) = mlkem1024::generate_key_pair(*seed).into_parts();
+    Ok((Box::new(MlDk(dk)), ek.as_ref().to_vec()))
 }
 
 fn p384_secret(raw: &[u8]) -> Result<p384::SecretKey> {
@@ -569,7 +604,7 @@ impl SecretKey {
                 let (mce_public, mce_secret) = classic_mceliece_rust::keypair_boxed(&mut Rng06(rng));
                 let ec_bytes = Zeroizing::new(ec.to_bytes());
                 let public = [
-                    mlkem_ek_bytes(&*mlkem_dk(&seed[..])?),
+                    mlkem_keypair(&seed[..])?.1,
                     mce_public.as_array().to_vec(),
                     p384_encode(&ec.public_key()),
                 ]
@@ -605,9 +640,9 @@ impl SecretKey {
             }
             Suite::Max => {
                 let [seed, ec] = fields(raw, [MLKEM_SEED_LEN, P384_SCALAR_LEN], "KEM secret key")?;
-                let ml = mlkem_dk(seed)?;
+                let (ml, ml_pk) = mlkem_keypair(seed)?;
                 let ec = p384_secret(ec)?;
-                let pk = [mlkem_ek_bytes(&ml), p384_encode(&ec.public_key())].concat();
+                let pk = [ml_pk, p384_encode(&ec.public_key())].concat();
                 (SkInner::Max { ml, ec }, pk, None)
             }
             #[cfg(feature = "paranoid")]
@@ -623,13 +658,13 @@ impl SecretKey {
                     ],
                     "KEM secret key",
                 )?;
-                let ml = mlkem_dk(seed)?;
+                let (ml, ml_pk) = mlkem_keypair(seed)?;
                 let ec = p384_secret(ec)?;
                 let mce = classic_mceliece_rust::SecretKey::from(boxed_array::<MCELIECE_SK_LEN>(
                     mce_secret,
                     "KEM secret key",
                 )?);
-                let pk = [mlkem_ek_bytes(&ml), mce_public.to_vec(), p384_encode(&ec.public_key())].concat();
+                let pk = [ml_pk, mce_public.to_vec(), p384_encode(&ec.public_key())].concat();
                 (SkInner::Paranoid { ml, mce, ec }, pk, Some(bound))
             }
         };
@@ -717,7 +752,7 @@ impl SecretKey {
                 let ss_m = mlkem_decapsulate(ml, ct_m)?;
                 let ss_x = p384_decapsulate(ec, ct_x)?;
                 let pk_x = p384_encode(&ec.public_key());
-                Ok(combine_max(&ss_m, &ss_x, ct_x, &pk_x))
+                Ok(combine_max(&*ss_m, &ss_x, ct_x, &pk_x))
             }
             #[cfg(feature = "paranoid")]
             SkInner::Paranoid { ml, mce, ec } => {
@@ -732,15 +767,23 @@ impl SecretKey {
                 let ss_c = classic_mceliece_rust::decapsulate_boxed(&ct_c_arr.into(), mce);
                 let ss_x = p384_decapsulate(ec, ct_x)?;
                 let pk_x = p384_encode(&ec.public_key());
-                Ok(combine_paranoid(&ss_m, ss_c.as_array(), &ss_x, ct_x, &pk_x, ct_m, ct_c))
+                Ok(combine_paranoid(
+                    &*ss_m,
+                    ss_c.as_array(),
+                    &ss_x,
+                    ct_x,
+                    &pk_x,
+                    ct_m,
+                    ct_c,
+                ))
             }
         }
     }
 }
 
-fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<ml_kem::SharedKey>> {
-    let ct = ml_kem::Ciphertext::<MlKem1024>::try_from(ct).map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
-    Ok(Zeroizing::new(dk.decapsulate(&ct)))
+fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let ct = MlKem1024Ciphertext::try_from(ct).map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
+    Ok(Zeroizing::new(mlkem1024::decapsulate(&dk.0, &ct)))
 }
 
 fn p384_decapsulate(sk: &p384::SecretKey, ct: &[u8]) -> Result<Zeroizing<[u8; 48]>> {
@@ -891,5 +934,14 @@ mod tests {
         assert_zod::<x_wing::DecapsulationKey>();
         #[cfg(feature = "paranoid")]
         assert_zod::<classic_mceliece_rust::SecretKey<'static>>();
+    }
+
+    /// libcrux's decapsulation key does not zeroize itself; the `MlDk` wrapper wipes every byte.
+    #[test]
+    fn mlkem_decapsulation_key_zeroizes() {
+        let (mut dk, _) = mlkem_keypair(&[7u8; MLKEM_SEED_LEN]).unwrap();
+        assert!(dk.0.as_slice().iter().any(|&b| b != 0));
+        dk.zeroize();
+        assert!(dk.0.as_slice().iter().all(|&b| b == 0));
     }
 }
