@@ -311,6 +311,71 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
 - Read [THREAT_MODEL.md](THREAT_MODEL.md) for what is and is not protected, and
   [SECURITY.md](SECURITY.md) to report a vulnerability.
 
+## Upstream
+
+pqbox stands on these projects. The versions are pinned in the `Cargo.toml` files (exactly, with
+`=`, for every cryptographic crate); Dependabot proposes updates, and a weekly
+[upstream watch](.github/workflows/upstream-watch.yml) reports advisories, new releases and
+alternatives ([`scripts/watch/`](scripts/watch)). [`docs/BACKENDS.md`](docs/BACKENDS.md) compares
+the RustCrypto backends with libcrux and AWS-LC.
+
+### Cryptography (crate `pqbox`)
+
+| Crate | Purpose | Repository | crates.io | Implements |
+|---|---|---|---|---|
+| `ml-kem` | ML-KEM-768 / ML-KEM-1024 | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | [ml-kem](https://crates.io/crates/ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
+| `x-wing` | X-Wing KEM (`xwing` suite) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/x-wing) | [x-wing](https://crates.io/crates/x-wing) | [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) |
+| `classic-mceliece-rust` | Classic McEliece 8192128 (`paranoid`) | [Colfenor/classic-mceliece-rust](https://github.com/Colfenor/classic-mceliece-rust) | [classic-mceliece-rust](https://crates.io/crates/classic-mceliece-rust) | [Classic McEliece NIST submission](https://classic.mceliece.org/nist.html) |
+| `ml-dsa` | ML-DSA-65 / ML-DSA-87 | [RustCrypto/signatures](https://github.com/RustCrypto/signatures/tree/master/ml-dsa) | [ml-dsa](https://crates.io/crates/ml-dsa) | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) |
+| `slh-dsa` | SLH-DSA-SHAKE-256s (`paranoid`) | [RustCrypto/signatures](https://github.com/RustCrypto/signatures/tree/master/slh-dsa) | [slh-dsa](https://crates.io/crates/slh-dsa) | [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) |
+| `p384` | ECDH and ECDSA P-384 (classical half of `pqbox-max`) | [RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves/tree/master/p384) | [p384](https://crates.io/crates/p384) | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) (ECDSA), [SP 800-56A Rev. 3](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) (ECDH), [SP 800-186](https://csrc.nist.gov/pubs/sp/800/186/final) (the curve) |
+| `x25519-dalek` | X25519 (inside X-Wing) | [dalek-cryptography/curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek) | [x25519-dalek](https://crates.io/crates/x25519-dalek) | [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748) |
+| `ed25519-dalek` | Ed25519 (classical half of `xwing` signatures) | [dalek-cryptography/curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) | [ed25519-dalek](https://crates.io/crates/ed25519-dalek) | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032) |
+| `chacha20poly1305` | XChaCha20-Poly1305 (AEAD, sealed boxes) | [RustCrypto/AEADs](https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305) | [chacha20poly1305](https://crates.io/crates/chacha20poly1305) | [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), [draft-irtf-cfrg-xchacha](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/) |
+| `aes-gcm` | AES-256-GCM | [RustCrypto/AEADs](https://github.com/RustCrypto/AEADs/tree/master/aes-gcm) | [aes-gcm](https://crates.io/crates/aes-gcm) | [FIPS 197](https://csrc.nist.gov/pubs/fips/197/final), [SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) |
+| `hkdf` | HKDF-SHA-256 | [RustCrypto/KDFs](https://github.com/RustCrypto/KDFs/tree/master/hkdf) | [hkdf](https://crates.io/crates/hkdf) | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) |
+| `hmac` | HMAC-SHA-256 | [RustCrypto/MACs](https://github.com/RustCrypto/MACs/tree/master/hmac) | [hmac](https://crates.io/crates/hmac) | [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104), [FIPS 198-1](https://csrc.nist.gov/pubs/fips/198-1/final) |
+| `sha2` | SHA-256, SHA-384, SHA-512 | [RustCrypto/hashes](https://github.com/RustCrypto/hashes/tree/master/sha2) | [sha2](https://crates.io/crates/sha2) | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) |
+| `sha3` | SHA3-256 (KEM combiners, fingerprints) | [RustCrypto/hashes](https://github.com/RustCrypto/hashes/tree/master/sha3) | [sha3](https://crates.io/crates/sha3) | [FIPS 202](https://csrc.nist.gov/pubs/fips/202/final) |
+| `blake3` | BLAKE3 | [BLAKE3-team/BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | [blake3](https://crates.io/crates/blake3) | [BLAKE3 specification](https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf) |
+| `argon2` | Argon2id, PHC strings | [RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes/tree/master/argon2) | [argon2](https://crates.io/crates/argon2) | [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106), [PHC string format](https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md) |
+| `subtle` | Constant-time comparisons | [dalek-cryptography/subtle](https://github.com/dalek-cryptography/subtle) | [subtle](https://crates.io/crates/subtle) | |
+| `zeroize` | Wiping secrets from memory | [RustCrypto/utils](https://github.com/RustCrypto/utils/tree/master/zeroize) | [zeroize](https://crates.io/crates/zeroize) | |
+| `rand_core` | The RNG traits every function takes | [rust-random/rand_core](https://github.com/rust-random/rand_core) | [rand_core](https://crates.io/crates/rand_core) | |
+| `getrandom` | The operating system's CSPRNG (CLI, bindings, tests) | [rust-random/getrandom](https://github.com/rust-random/getrandom) | [getrandom](https://crates.io/crates/getrandom) | |
+| `thiserror` | Error type | [dtolnay/thiserror](https://github.com/dtolnay/thiserror) | [thiserror](https://crates.io/crates/thiserror) | |
+
+The composite signatures follow
+[draft-ietf-lamps-pq-composite-sigs-19](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/19/)
+(since published as [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073)); the `pqbox-max` and
+`pqbox-paranoid` KEM combiners are pqbox's own (see [Suites](#suites)).
+
+### CLI and bindings
+
+| Crate or tool | Purpose | Repository | Registry |
+|---|---|---|---|
+| `clap` | CLI argument parsing | [clap-rs/clap](https://github.com/clap-rs/clap) | [crates.io](https://crates.io/crates/clap) |
+| `base64ct` | Constant-time base64 for keys and boxes | [RustCrypto/formats](https://github.com/RustCrypto/formats/tree/master/base64ct) | [crates.io](https://crates.io/crates/base64ct) |
+| `serde_json` | `pqbox selftest`: embedded known answers, `--json` report | [serde-rs/json](https://github.com/serde-rs/json) | [crates.io](https://crates.io/crates/serde_json) |
+| `pyo3` | Python bindings | [PyO3/pyo3](https://github.com/PyO3/pyo3) | [crates.io](https://crates.io/crates/pyo3) |
+| `maturin` | Builds and publishes the Python wheels | [PyO3/maturin](https://github.com/PyO3/maturin) | [crates.io](https://crates.io/crates/maturin), [PyPI](https://pypi.org/project/maturin/) |
+| `wasm-bindgen` | WebAssembly bindings for the npm package | [wasm-bindgen/wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) | [crates.io](https://crates.io/crates/wasm-bindgen) |
+| `js-sys` | JavaScript types for the WebAssembly bindings | [wasm-bindgen/wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/js-sys) | [crates.io](https://crates.io/crates/js-sys) |
+| `criterion` | Timing benchmarks | [criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) | [crates.io](https://crates.io/crates/criterion) |
+| `gungraun` | Instruction-count benchmarks (the CI regression gate) | [gungraun/gungraun](https://github.com/gungraun/gungraun) | [crates.io](https://crates.io/crates/gungraun) |
+| `proptest` | Property tests | [proptest-rs/proptest](https://github.com/proptest-rs/proptest) | [crates.io](https://crates.io/crates/proptest) |
+| `cargo-fuzz` | Fuzzing (libFuzzer) | [rust-fuzz/cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) | [crates.io](https://crates.io/crates/cargo-fuzz) |
+
+### Test vectors
+
+Listed with their exact revisions in [`tests/vectors/README.md`](crates/pqbox-core/tests/vectors/README.md):
+
+- [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) (SLH-DSA key generation and verification);
+- [C2SP/wycheproof](https://github.com/C2SP/wycheproof) (AEADs, HKDF, HMAC, Ed25519, X25519, P-384, ML-KEM, ML-DSA);
+- the X-Wing draft's [test vectors](https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/blob/main/spec/test-vectors.json);
+- the IETF LAMPS examples for [ML-KEM](https://github.com/lamps-wg/kyber-certificates) and [ML-DSA](https://github.com/lamps-wg/dilithium-certificates) keys;
+- the RFC vectors cited next to each test.
+
 ## License
 
 MIT © maxgfr
