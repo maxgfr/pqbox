@@ -1,4 +1,31 @@
+# Applies to every cargo command run from this repository: CI, the release builds (CLI binaries,
+# wheels through maturin, the npm package through packages/pqbox-js/scripts/build-wasm.mjs) and
+# local builds. A RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS environment variable replaces the rustflags
+# below entirely, so the release workflow sets neither.
+
+# Formally verified field arithmetic, synthesized by fiat-crypto, for P-384 (`p384`: the field and
+# the scalars) and Curve25519 (`curve25519-dalek`, under X25519 and Ed25519), instead of the
+# default crypto-bigint and serial/SIMD backends. The results are the same bytes: the frozen KATs
+# and the Wycheproof vectors pass unchanged with either backend.
+#
+# Target-specific rustflags replace [build] rustflags, so every [target.*] section below must
+# repeat both --cfg flags.
+[build]
+rustflags = ["--cfg", 'p384_backend="fiat"', "--cfg", 'curve25519_dalek_backend="fiat"']
+
 # WebAssembly only: the default 1 MiB linear-memory stack is too small for ML-KEM/ML-DSA/SLH-DSA
 # (large on-stack arrays) and Classic McEliece key generation. 8 MiB is reserved (2 MiB measured as enough, kept with 4x headroom).
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-arg=-zstack-size=8388608"]
+rustflags = [
+    "--cfg", 'p384_backend="fiat"',
+    "--cfg", 'curve25519_dalek_backend="fiat"',
+    "-C", "link-arg=-zstack-size=8388608",
+]
+
+[env]
+# libcrux's build scripts (libcrux-ml-kem, libcrux-sha3, libcrux-intrinsics) compile its SIMD code
+# by default: NEON (`simd128`) on aarch64 and AVX2 (`simd256`) on x86_64. pqbox calls only the
+# portable ML-KEM-1024 code, so turn both off and keep that code out of every build. A cargo
+# feature that asks for SIMD explicitly (bench/compare does) still gets it.
+LIBCRUX_DISABLE_SIMD128 = "1"
+LIBCRUX_DISABLE_SIMD256 = "1"

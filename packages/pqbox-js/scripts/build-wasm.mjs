@@ -1,6 +1,6 @@
 // Builds the WebAssembly module and its JavaScript glue into src/generated/.
 //
-// 1. cargo build -p pqbox-wasm --target wasm32-unknown-unknown --profile wasm
+// 1. cargo build --locked -p pqbox-wasm --target wasm32-unknown-unknown --profile wasm
 // 2. wasm-bindgen --target web (the CLI version must match the wasm-bindgen crate)
 // 3. embed the .wasm bytes as base64, so the package initializes synchronously everywhere
 import { execFileSync } from "node:child_process";
@@ -23,7 +23,7 @@ if (pinned && cli !== pinned) {
 }
 
 // The npm package ships every suite, pqbox-paranoid included (about 67 KB of the module).
-run("cargo", ["build", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--features", "paranoid"]);
+run("cargo", ["build", "--locked", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--features", "paranoid"]);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 run("wasm-bindgen", [

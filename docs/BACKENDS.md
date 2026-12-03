@@ -66,7 +66,7 @@ Every link below was opened on 2026-12-03 and returned HTTP 200.
 
 | | RustCrypto (`ml-kem`, `ml-dsa`, `p384`) | libcrux (`libcrux-ml-kem`, `libcrux-ml-dsa`) | AWS-LC (`aws-lc-rs`) |
 |---|---|---|---|
-| **Formal verification** | None | ML-KEM: partial (hax to F*). ML-DSA: arithmetic layers only. See below | ML-KEM and ML-DSA from mlkem-native / mldsa-native: CBMC for the C, HOL Light for the assembly. P-384 assembly from s2n-bignum (HOL Light) |
+| **Formal verification** | ML-KEM, ML-DSA: none. P-384 (and Curve25519): field arithmetic from fiat-crypto, selected in pqbox's builds. See below | ML-KEM: partial (hax to F*). ML-DSA: arithmetic layers only. See below | ML-KEM and ML-DSA from mlkem-native / mldsa-native: CBMC for the C, HOL Light for the assembly. P-384 assembly from s2n-bignum (HOL Light) |
 | **FIPS 140-3** | No | No | Only with the `fips` feature. AWS-LC 4 (certificates #5595, #5596) covers ML-KEM and ML-DSA |
 | **Public third-party audit** | None (the READMEs say so) | None found | None found |
 | **Implementation** | Pure Rust | Rust with SIMD intrinsics (some `unsafe`); C extractions exist for other projects | C and assembly behind FFI (`aws-lc-sys`) |
@@ -121,7 +121,14 @@ Four RustSec advisories hit its unverified code in 2026, all fixed before 0.0.12
 - P-384 assembly comes from s2n-bignum, proved in HOL Light
   ([AWS-LC README](https://github.com/aws/aws-lc/blob/v5.12.0/README.md)).
 
-**RustCrypto.** No formal verification. The
+**RustCrypto.** No formal verification of `ml-kem` or `ml-dsa`. For P-384, `p384` 0.14 can use
+field and scalar arithmetic synthesized by [fiat-crypto](https://github.com/mit-plv/fiat-crypto),
+whose generated code is proved correct in Coq for all inputs, instead of its default crypto-bigint
+backend (`--cfg p384_backend="fiat"`); `curve25519-dalek` (under X25519 and Ed25519) has the same
+option (`--cfg curve25519_dalek_backend="fiat"`). The repository's
+[`.cargo/config.toml`](../.cargo/config.toml) selects both, so CI, the CLI binaries, the wheels and
+the npm package use them; see [fiat-crypto backends](#fiat-crypto-backends). Only the field
+operations are proved, not the curve arithmetic, ECDSA or the glue around them. The
 [`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.4/ml-kem/README.md),
 [`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.2/ml-dsa/README.md) and
 [`p384`](https://github.com/RustCrypto/elliptic-curves/blob/p384/v0.14.0/p384/README.md) READMEs
@@ -178,9 +185,18 @@ Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/c
 0.0.12, pinned with `=`, with default features off and only `mlkem1024` on.
 
 - **Portable code only.** pqbox calls `libcrux_ml_kem::mlkem1024::portable` directly, so it runs
-  the verified portable code whatever features a build enables (bench/compare turns on
-  `simd128`/`simd256` in workspace test builds). This build also compiles for
+  the verified portable code whatever features a build enables. This build also compiles for
   `wasm32-unknown-unknown`, which the npm package needs, and pulls in no `getrandom`.
+- **SIMD code not compiled either.** Turning the `simd128`/`simd256` features off is not enough:
+  the build scripts of `libcrux-ml-kem`, `libcrux-sha3` and `libcrux-intrinsics` turn on `simd128`
+  on every aarch64 build and `simd256` on every x86_64 build, unless `LIBCRUX_DISABLE_SIMD128` or
+  `LIBCRUX_DISABLE_SIMD256` is set. So pqbox 1.1.0's native builds compiled libcrux's NEON or AVX2
+  code, without ever calling it. The repository's
+  [`.cargo/config.toml`](../.cargo/config.toml) now sets both variables (cargo's `[env]`), so CI,
+  the CLI binaries, the wheels and the npm package compile the portable code only. bench/compare
+  still turns SIMD on, through explicit cargo features. That file is not read by
+  `cargo install pqbox-cli` or by a build from the Python sdist: set both variables to `1` in the
+  environment to build the same way.
 - **X-Wing stays on RustCrypto `ml-kem`.** The `x-wing` 0.1.1 crate is built on `ml-kem` and has no
   pluggable backend, so the ML-KEM-768 inside the `xwing` suite is unchanged.
 - **Same bytes.** The stored ML-KEM secret is still the 64-byte FIPS 203 seed `d ‖ z`; pqbox expands
@@ -209,6 +225,50 @@ of the laptop (the after runs were taken on a busier machine, and decapsulation 
 one of them). The `xwing` suite did not change (keygen 51.0 µs before, 53.6 µs after). The reason
 for the move is assurance, not speed.
 
+## fiat-crypto backends
+
+`p384` 0.14 and `curve25519-dalek` 5 each have a field arithmetic backend synthesized by
+[fiat-crypto](https://github.com/mit-plv/fiat-crypto) (`fiat-crypto` 0.3.0, `MIT OR Apache-2.0 OR
+BSD-1-Clause`), selected with a `--cfg` flag: `p384_backend="fiat"` (field and scalar arithmetic,
+instead of the default crypto-bigint backend) and `curve25519_dalek_backend="fiat"` (instead of the
+serial backend, or AVX2 on x86_64). fiat-crypto generates the code from a specification and proves
+it correct for all inputs in Coq; the curve arithmetic, ECDSA, X25519, Ed25519 and the glue around
+the field operations are not covered. The repository's [`.cargo/config.toml`](../.cargo/config.toml)
+sets both flags in `[build]` and in the `wasm32-unknown-unknown` section (target-specific rustflags
+replace `[build]` ones), so CI, the CLI binaries, the wheels and the npm package use them; CI and
+the release check with `cargo tree` that `fiat-crypto` is in each shipped build graph.
+
+**Same bytes.** Field arithmetic is exact, so the backend cannot change an output unless one of
+them is wrong. With the flags on, the frozen `tests/vectors/pqbox` KATs regenerate byte for byte
+(`examples/gen-kat.rs`), every Rust test passes (Wycheproof ECDH, ECDSA P-384, X25519 and Ed25519
+vectors included), and the interop matrix passes in Rust, Python and JavaScript. A differential
+run of 300 key generations, encapsulations, sealed boxes and signatures per suite (2 for
+`pqbox-paranoid`) from a deterministic RNG hashed to the same SHA3-256 with the old and the new
+build options.
+
+**Speed.** Medians, best of three interleaved runs, on the machine above (2026-12-04, rustc
+1.100.1, `cargo bench -p pqbox`):
+
+| Operation | Default backends | fiat-crypto | Change |
+|---|---:|---:|---:|
+| `pqbox-max` KEM keygen | 310.8 µs | 265.2 µs | −15% |
+| `pqbox-max` encapsulate | 589.8 µs | 503.8 µs | −15% |
+| `pqbox-max` decapsulate | 595.0 µs | 504.7 µs | −15% |
+| `pqbox-max` seal 1 KiB | 593.6 µs | 508.3 µs | −14% |
+| `pqbox-max` open 1 KiB | 599.7 µs | 508.8 µs | −15% |
+| `pqbox-max` sign keygen | 602.8 µs | 556.8 µs | −8% |
+| `pqbox-max` sign | 725.9 µs | 690.8 µs | −5% |
+| `pqbox-max` verify | 376.4 µs | 328.7 µs | −13% |
+| `xwing` encapsulate | 49.1 µs | 52.7 µs | +7% |
+| `xwing` decapsulate | 79.2 µs | 82.6 µs | +4% |
+| `xwing` sign | 399.9 µs | 391.3 µs | −2% |
+| `xwing` verify | 64.3 µs | 66.6 µs | +4% |
+
+On this aarch64 machine fiat-crypto's P-384 is faster than crypto-bigint's, so `pqbox-max` gets 13
+to 15% faster on everything but signing (ML-DSA-87 dominates there). Curve25519 is 4 to 7% slower
+than the serial backend, which only touches the compat `xwing` suite. On x86_64, where
+`curve25519-dalek` otherwise picks its AVX2 backend at run time, the `xwing` cost may be larger.
+
 ## Recommendation
 
 pqbox ranks safety first, then performance, and must keep building for WebAssembly.
@@ -219,8 +279,8 @@ pqbox ranks safety first, then performance, and must keep building for WebAssemb
     correctness of the high-level code, and of the portable and AVX2 arithmetic.
   - The same code is deployed in OpenSSH, NSS and Signal.
   - It is 2.6 to 4.3 times faster than `ml-kem` here.
-  - Building without `simd128` keeps aarch64 on the verified portable code; that cost nothing
-    measurable on this machine.
+  - Calling, and compiling, only the portable code keeps aarch64 and x86_64 on the verified
+    portable code; that cost nothing measurable on this machine.
   - The gaps (`ind_cpa`, sampling, no constant-time proof) mean it does not replace the KATs,
     Wycheproof vectors and fuzzing pqbox already runs: keep them.
   - For native-only builds that need FIPS 140-3, `aws-lc-rs` with `fips` has the strongest
@@ -231,8 +291,10 @@ pqbox ranks safety first, then performance, and must keep building for WebAssemb
     yet.
   - Revisit when its top-level proofs land.
   - AWS-LC's mldsa-native is the best-assured implementation, but it is native only and C.
-- **P-384: stay on RustCrypto `p384`.**
+- **P-384: stay on RustCrypto `p384`, with its fiat-crypto backend.**
   - It is the only wasm-capable option: libcrux has no P-384.
+  - The fiat-crypto backend gives it proved field arithmetic at no cost in bytes, and was faster
+    here (see [fiat-crypto backends](#fiat-crypto-backends)).
   - AWS-LC's P-384 is better assured (s2n-bignum proofs, FIPS) and 3 to 7 times faster. It is also
     where most of `pqbox-max`'s time goes.
   - It is worth considering only for a native-only build. Even then, it would split pqbox into two

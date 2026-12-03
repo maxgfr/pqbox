@@ -55,6 +55,17 @@ jobs:
           done
           # The lockfile covers every target and dev-dependency.
           [ "$(grep -c '^name = "getrandom"$' Cargo.lock)" -eq 1 ]
+      - name: Verified field arithmetic in every shipped build
+        run: |
+          # .cargo/config.toml selects the fiat-crypto backends of p384 and curve25519-dalek; both
+          # then depend on fiat-crypto. A rustflags override that drops the --cfg flags fails here.
+          for args in "-p pqbox-cli" "-p pqbox-py" "-p pqbox-wasm --target wasm32-unknown-unknown"; do
+            # shellcheck disable=SC2086 # $args is split on purpose
+            out=$(cargo tree --locked $args -e normal -i fiat-crypto --depth 1 --prefix none)
+            printf '%s:\n%s\n' "$args" "$out"
+            grep -q '^p384 ' <<<"$out"
+            grep -q '^curve25519-dalek ' <<<"$out"
+          done
 
   deny:
     name: Dependencies (cargo-deny)

@@ -111,14 +111,14 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-1024 (FIPS 203), in `pqbox-max` and `pqbox-paranoid` | `libcrux-ml-kem` 0.0.12 (portable build) |
+| KEM | ML-KEM-1024 (FIPS 203), in `pqbox-max` and `pqbox-paranoid` | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
 | KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
-| KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 |
+| KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
 | Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0-rc.5 (release candidate) |
-| Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 |
+| Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Sealed box | suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305 | |
 | AEAD | XChaCha20-Poly1305 (default), AES-256-GCM | `chacha20poly1305` 0.11.0, `aes-gcm` 0.11.1 |
 | KDF / MAC | HKDF-SHA-256, HMAC-SHA-256 | `hkdf` 0.13.0, `hmac` 0.13.0 |
@@ -157,6 +157,19 @@ cargo add pqbox                   # Rust library (add `--features paranoid` for 
 cargo install --locked pqbox-cli  # `pqbox` command (same feature)
 pip install pqbox                 # Python ≥ 3.10
 npm install pqbox                 # Node ≥ 20, browsers
+```
+
+**Build options.** The CLI binaries, the wheels and the npm package are built with the
+repository's [`.cargo/config.toml`](.cargo/config.toml): P-384 and Curve25519 use the formally
+verified field arithmetic synthesized by [fiat-crypto](https://github.com/mit-plv/fiat-crypto)
+(the same bytes as the default backends, checked by the frozen KATs), and only the portable code
+of libcrux is compiled (see [docs/BACKENDS.md](docs/BACKENDS.md)). `cargo install`, `cargo add`
+and a build from the Python sdist do not read that file; to build the same way, set:
+
+```sh
+RUSTFLAGS='--cfg p384_backend="fiat" --cfg curve25519_dalek_backend="fiat"' \
+LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 \
+cargo install --locked pqbox-cli
 ```
 
 Each GitHub release also carries prebuilt `pqbox` binaries, `pqbox-<target>` for macOS (arm64,

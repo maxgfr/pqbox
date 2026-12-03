@@ -124,6 +124,14 @@ jobs:
       # Stamps the version into Cargo.toml, so `pqbox --version` reports the tag.
       - run: scripts/set-version.sh "$VERSION"
       - run: rustup toolchain install stable --profile minimal --target "$TARGET" && rustup default stable
+      # .cargo/config.toml selects the fiat-crypto field arithmetic of p384 and curve25519-dalek
+      # (and keeps libcrux's SIMD code out); check that no rustflags override drops it.
+      - name: Check the build uses the fiat-crypto backends
+        run: |
+          out=$(cargo tree --locked --target "$TARGET" -p pqbox-cli -e normal -i fiat-crypto --depth 1 --prefix none)
+          echo "$out"
+          grep -q '^p384 ' <<<"$out"
+          grep -q '^curve25519-dalek ' <<<"$out"
       - run: cargo build --release --locked --target "$TARGET" -p pqbox-cli
       - name: Package and check
         run: |
