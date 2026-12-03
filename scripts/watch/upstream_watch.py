@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weekly upstream watch for pqbox (.github/workflows/upstream-watch.yml). Standard library only.
+"""Daily upstream watch for pqbox (.github/workflows/upstream-watch.yml). Standard library only.
 
 1. Runs `cargo audit` on Cargo.lock and `cargo deny check advisories`.
 2. For every dependency pqbox-core pins exactly (`=x.y.z`), asks crates.io for the newest stable
@@ -372,7 +372,7 @@ def render(report: Report, new_keys: set[str], repo: str) -> str:
         "",
         f"Updated {today} by `scripts/watch/upstream_watch.py` "
         f"([workflow](https://github.com/{repo}/blob/main/.github/workflows/upstream-watch.yml)). "
-        "This issue is rewritten every week; a comment is added only when a new alert appears.",
+        "This issue is rewritten every day; a comment is added only when a new alert appears.",
         "",
         "## Alerts",
         "",
@@ -416,7 +416,7 @@ class GitHub:
 
     def ensure_label(self) -> None:
         try:
-            self.call("POST", "/labels", {"name": LABEL, "color": "0e8a16", "description": "Weekly upstream watch"})
+            self.call("POST", "/labels", {"name": LABEL, "color": "0e8a16", "description": "Daily upstream watch"})
         except urllib.error.HTTPError as e:
             if e.code != 422:  # 422: it exists already
                 raise

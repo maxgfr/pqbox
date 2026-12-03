@@ -1,12 +1,13 @@
 name: Upstream watch
 
-# Every Monday: advisories (cargo audit, cargo deny), new releases of the crates pqbox pins
-# (a pre-release going stable, such as slh-dsa 0.2.0), and how the alternatives in
-# scripts/watch/candidates.toml compare. The report goes to one issue, "Upstream watch report"
-# (label upstream-watch), which gets a comment only when a new alert appears.
+# Every day, so that an advisory against a version pqbox pins surfaces within a day: advisories
+# (cargo audit, cargo deny), new releases of the crates pqbox pins (a pre-release going stable,
+# such as slh-dsa 0.2.0), and how the alternatives in scripts/watch/candidates.toml compare. The
+# report goes to one issue, "Upstream watch report" (label upstream-watch), which is updated on
+# every run and gets a comment only when a new alert appears.
 on:
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
