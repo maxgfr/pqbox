@@ -33,7 +33,7 @@
 //! `verify_strict` (canonical `S`, no small-order points), and ECDSA, which is malleable through
 //! `s -> n - s`, is restricted to low-`s` signatures.
 //!
-//! Wire format (version 1), after the six-byte header:
+//! Wire format (version 2), after the six-byte header:
 //!
 //! | Suite | Public key | Secret key | Signature |
 //! |---|---|---|---|
@@ -48,7 +48,7 @@ use sha3::{Digest, Sha3_256};
 use slh_dsa::Shake256s;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::format::{self, Kind, VERSION_1, fields};
+use crate::format::{self, Kind, VERSION_2, fields};
 use crate::{Error, Result, Rng, Suite};
 
 /// Prefix of every message representative (composite ML-DSA draft).
@@ -246,7 +246,7 @@ impl PublicKey {
     /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::SignPublicKey)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -370,7 +370,7 @@ impl Signature {
     /// Header errors, [`Error::UnknownSuite`] or [`Error::InvalidLength`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::Signature)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -513,7 +513,7 @@ impl SecretKey {
     /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::SignSecretKey)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }

@@ -11,7 +11,7 @@ pub enum Error {
     #[error("not a pqbox object: missing \"PQB\" magic bytes")]
     BadMagic,
     /// The input uses a format version this build cannot read.
-    #[error("unsupported pqbox format version {0} (this build reads version 1)")]
+    #[error("unsupported pqbox format version {0} (this build reads version 2)")]
     UnsupportedVersion(u8),
     /// The object type byte is unknown.
     #[error("unknown pqbox object type 0x{0:02x}")]

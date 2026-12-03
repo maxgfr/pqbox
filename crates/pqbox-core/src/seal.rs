@@ -17,7 +17,7 @@
 use zeroize::Zeroizing;
 
 use crate::aead::{self, Algorithm, TAG_LEN, XCHACHA_NONCE_LEN};
-use crate::format::{self, HEADER_LEN, Header, Kind, VERSION_1};
+use crate::format::{self, HEADER_LEN, Header, Kind, VERSION_2};
 use crate::kem::{self, Ciphertext, PublicKey, SecretKey, SharedSecret};
 use crate::{Error, Result, Rng, Suite};
 
@@ -61,7 +61,7 @@ pub fn seal<R: Rng + ?Sized>(recipient: &PublicKey, plaintext: &[u8], rng: &mut 
 /// or [`Error::Decrypt`] for a tampered box or a box sealed to another key.
 pub fn open(recipient: &SecretKey, sealed: &[u8]) -> Result<Vec<u8>> {
     let (h, body) = format::expect(sealed, Kind::SealedBox)?;
-    if h.version != VERSION_1 {
+    if h.version != VERSION_2 {
         return Err(Error::UnsupportedVersion(h.version));
     }
     let suite = Suite::from_id(h.suite)?;

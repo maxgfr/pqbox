@@ -9,16 +9,25 @@
 //! The `pqbox-max` and `pqbox-paranoid` combiners are modeled on X-Wing but are not
 //! IETF-standardized. No post-quantum algorithm is implemented here: only the combiners.
 //!
-//! Wire format (version 1), after the six-byte header (`kind`, `suite`):
+//! Wire format (version 2), after the six-byte header (`kind`, `suite`):
 //!
 //! | Suite | Public key | Secret key | Ciphertext |
 //! |---|---|---|---|
 //! | `xwing` | X-Wing key (1216) | X-Wing seed (32) | X-Wing ciphertext (1120) |
 //! | `pqbox-max` | ML-KEM-1024 ek (1568) ‖ P-384 point (97, uncompressed SEC1) | ML-KEM seed d‖z (64) ‖ P-384 scalar (48) | ML-KEM ct (1568) ‖ P-384 ephemeral point (97) |
-//! | `pqbox-paranoid` | ML-KEM ek (1568) ‖ McEliece pk (1357824) ‖ P-384 point (97) | ML-KEM seed (64) ‖ McEliece sk (14120) ‖ P-384 scalar (48) ‖ McEliece pk (1357824) | ML-KEM ct (1568) ‖ McEliece ct (208) ‖ P-384 point (97) |
+//! | `pqbox-paranoid` | ML-KEM ek (1568) ‖ McEliece pk (1357824) ‖ P-384 point (97) | ML-KEM seed (64) ‖ McEliece sk (14120) ‖ P-384 scalar (48) ‖ McEliece pk (1357824) ‖ public key fingerprint (32) | ML-KEM ct (1568) ‖ McEliece ct (208) ‖ P-384 point (97) |
 //!
 //! The paranoid secret key embeds the McEliece public key, which cannot be cheaply recomputed
-//! from the McEliece secret key.
+//! from the McEliece secret key, followed by the fingerprint of the whole public key
+//! ([`PublicKey::fingerprint`]: SHA3-256 of its serialized form, every component included).
+//! Parsing recomputes the ML-KEM encapsulation key from the seed and the P-384 point from the
+//! scalar, rebuilds the public key with the embedded McEliece key and refuses the secret key
+//! unless its fingerprint matches. A McEliece public key from another key pair, a corrupted one,
+//! or an ML-KEM seed or P-384 scalar that does not belong with them is caught at parse time
+//! instead of silently producing a key that cannot open what is sealed to it. (The McEliece
+//! secret key and the ML-KEM implicit-rejection seed `z` do not show in the public key, so they
+//! cannot be checked this way; a corrupted McEliece secret key makes `open` fail with
+//! [`Error::Decrypt`].)
 
 use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem1024};
 use p384::elliptic_curve::Generate;
@@ -27,7 +36,7 @@ use sha3::{Digest, Sha3_256};
 use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, TryDecapsulate};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::format::{self, Kind, VERSION_1, fields};
+use crate::format::{self, Kind, VERSION_2, fields};
 use crate::{Error, Result, Rng, Suite};
 
 /// Shared secret length (all suites).
@@ -48,6 +57,8 @@ pub const MCELIECE_PK_LEN: usize = classic_mceliece_rust::CRYPTO_PUBLICKEYBYTES;
 pub const MCELIECE_SK_LEN: usize = classic_mceliece_rust::CRYPTO_SECRETKEYBYTES;
 /// Classic McEliece 8192128 ciphertext length.
 pub const MCELIECE_CT_LEN: usize = classic_mceliece_rust::CRYPTO_CIPHERTEXTBYTES;
+/// Public key fingerprint length (SHA3-256), as bound in a `pqbox-paranoid` secret key.
+pub const FINGERPRINT_LEN: usize = 32;
 /// Combiner label of `pqbox-max`.
 pub const LABEL_MAX: &[u8] = b"pqbox/v1/kem-max";
 /// Combiner label of `pqbox-paranoid`.
@@ -69,7 +80,7 @@ pub fn secret_key_len(suite: Suite) -> usize {
     match suite {
         Suite::XWing => x_wing::DECAPSULATION_KEY_SIZE,
         Suite::Max => MLKEM_SEED_LEN + P384_SCALAR_LEN,
-        Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN,
+        Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN + FINGERPRINT_LEN,
     }
 }
 
@@ -146,6 +157,12 @@ impl core::fmt::Debug for PublicKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "kem::PublicKey({}, {} bytes)", self.suite, self.raw.len())
     }
+}
+
+/// SHA3-256 of a serialized public key (header included), from its raw body.
+fn fingerprint(suite: Suite, raw: &[u8]) -> [u8; FINGERPRINT_LEN] {
+    let header = format::Header::current(Kind::KemPublicKey, suite.id()).to_bytes();
+    Sha3_256::new().chain_update(header).chain_update(raw).finalize().into()
 }
 
 fn mlkem_ek(raw: &[u8]) -> Result<Box<MlEk>> {
@@ -229,13 +246,8 @@ impl PublicKey {
 
     /// SHA3-256 of the serialized key.
     #[must_use]
-    pub fn fingerprint(&self) -> [u8; 32] {
-        let header = format::Header::current(Kind::KemPublicKey, self.suite.id()).to_bytes();
-        Sha3_256::new()
-            .chain_update(header)
-            .chain_update(&self.raw)
-            .finalize()
-            .into()
+    pub fn fingerprint(&self) -> [u8; FINGERPRINT_LEN] {
+        fingerprint(self.suite, &self.raw)
     }
 
     /// Serializes with the `PQB` header.
@@ -250,7 +262,7 @@ impl PublicKey {
     /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::KemPublicKey)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -411,7 +423,7 @@ impl Ciphertext {
     /// Header errors, [`Error::UnknownSuite`] or [`Error::InvalidLength`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::KemCiphertext)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -505,8 +517,22 @@ impl SecretKey {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
                 let (mce_public, mce_secret) = classic_mceliece_rust::keypair_boxed(&mut Rng06(rng));
-                let raw =
-                    Zeroizing::new([&seed[..], mce_secret.as_array(), &ec.to_bytes(), mce_public.as_array()].concat());
+                let public = [
+                    mlkem_ek_bytes(&*mlkem_dk(&seed[..])?),
+                    mce_public.as_array().to_vec(),
+                    p384_encode(&ec.public_key()),
+                ]
+                .concat();
+                let raw = Zeroizing::new(
+                    [
+                        &seed[..],
+                        mce_secret.as_array(),
+                        &ec.to_bytes(),
+                        mce_public.as_array(),
+                        &fingerprint(suite, &public),
+                    ]
+                    .concat(),
+                );
                 Self::from_raw(suite, &raw)
             }
         }
@@ -515,27 +541,34 @@ impl SecretKey {
     /// Parses a raw secret key of `suite` (no header).
     ///
     /// # Errors
-    /// [`Error::InvalidLength`] or [`Error::InvalidKey`].
+    /// [`Error::InvalidLength`] or [`Error::InvalidKey`] (for `pqbox-paranoid`, also when the
+    /// public key fingerprint bound in the secret key does not match its components).
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
-        let (inner, public_raw) = match suite {
+        let (inner, public_raw, bound_fingerprint) = match suite {
             Suite::XWing => {
                 let seed: Zeroizing<[u8; 32]> =
                     Zeroizing::new(raw.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
                 let dk = DecapsulationKeyRejectNonContrib::from(*seed);
                 let pk = KeyExport::to_bytes(dk.encapsulation_key()).to_vec();
-                (SkInner::XWing(Box::new(dk)), pk)
+                (SkInner::XWing(Box::new(dk)), pk, None)
             }
             Suite::Max => {
                 let [seed, ec] = fields(raw, [MLKEM_SEED_LEN, P384_SCALAR_LEN], "KEM secret key")?;
                 let ml = mlkem_dk(seed)?;
                 let ec = p384_secret(ec)?;
                 let pk = [mlkem_ek_bytes(&ml), p384_encode(&ec.public_key())].concat();
-                (SkInner::Max { ml, ec }, pk)
+                (SkInner::Max { ml, ec }, pk, None)
             }
             Suite::Paranoid => {
-                let [seed, mce_secret, ec, mce_public] = fields(
+                let [seed, mce_secret, ec, mce_public, bound] = fields(
                     raw,
-                    [MLKEM_SEED_LEN, MCELIECE_SK_LEN, P384_SCALAR_LEN, MCELIECE_PK_LEN],
+                    [
+                        MLKEM_SEED_LEN,
+                        MCELIECE_SK_LEN,
+                        P384_SCALAR_LEN,
+                        MCELIECE_PK_LEN,
+                        FINGERPRINT_LEN,
+                    ],
                     "KEM secret key",
                 )?;
                 let ml = mlkem_dk(seed)?;
@@ -545,13 +578,19 @@ impl SecretKey {
                     "KEM secret key",
                 )?);
                 let pk = [mlkem_ek_bytes(&ml), mce_public.to_vec(), p384_encode(&ec.public_key())].concat();
-                (SkInner::Paranoid { ml, mce, ec }, pk)
+                (SkInner::Paranoid { ml, mce, ec }, pk, Some(bound))
             }
         };
+        let public = PublicKey::from_raw(suite, &public_raw)?;
+        if let Some(bound) = bound_fingerprint
+            && !crate::ct_eq(&public.fingerprint(), bound)
+        {
+            return Err(Error::InvalidKey);
+        }
         Ok(Self {
             inner,
             secret: Zeroizing::new(raw.to_vec()),
-            public: PublicKey::from_raw(suite, &public_raw)?,
+            public,
         })
     }
 
@@ -585,7 +624,7 @@ impl SecretKey {
     /// Header errors, [`Error::UnknownSuite`], [`Error::InvalidLength`] or [`Error::InvalidKey`].
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         match format::expect(data, Kind::KemSecretKey)? {
-            (h, body) if h.version == VERSION_1 => Self::from_raw(Suite::from_id(h.suite)?, body),
+            (h, body) if h.version == VERSION_2 => Self::from_raw(Suite::from_id(h.suite)?, body),
             (h, _) => Err(Error::UnsupportedVersion(h.version)),
         }
     }
@@ -701,6 +740,53 @@ mod tests {
         assert_eq!(
             PublicKey::from_bytes(&relabeled),
             Err(Error::InvalidLength("KEM public key"))
+        );
+    }
+
+    /// Regression: the McEliece public key embedded in a `pqbox-paranoid` secret key was not
+    /// checked, so a key carrying another key pair's McEliece public key parsed fine and then
+    /// could not open anything sealed to its own public key.
+    #[test]
+    fn paranoid_secret_key_binds_its_public_key() {
+        let mut rng = rng();
+        let a = SecretKey::generate(Suite::Paranoid, &mut rng).unwrap();
+        let b = SecretKey::generate(Suite::Paranoid, &mut rng).unwrap();
+        let start = MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN;
+        let mce = start..start + MCELIECE_PK_LEN;
+        assert_eq!(a.as_raw().len(), mce.end + FINGERPRINT_LEN);
+        assert_eq!(&a.as_raw()[mce.end..], a.public_key().fingerprint());
+
+        // b's McEliece public key in a's secret key (the reviewer's "franken" key).
+        let mut franken = a.as_raw().to_vec();
+        franken[mce.clone()].copy_from_slice(&b.as_raw()[mce.clone()]);
+        assert_eq!(
+            SecretKey::from_raw(Suite::Paranoid, &franken).unwrap_err(),
+            Error::InvalidKey
+        );
+
+        // One flipped bit in the embedded McEliece key, the ML-KEM seed's `d` half (its `z` half
+        // only drives implicit rejection and does not show in the public key), the P-384 scalar
+        // or the fingerprint itself.
+        for pos in [
+            mce.start,
+            mce.start + MCELIECE_PK_LEN / 2,
+            mce.end - 1,
+            0,
+            31,
+            start - 1,
+            mce.end,
+            a.as_raw().len() - 1,
+        ] {
+            let mut raw = a.as_raw().to_vec();
+            raw[pos] ^= 1;
+            assert!(
+                matches!(SecretKey::from_raw(Suite::Paranoid, &raw), Err(Error::InvalidKey)),
+                "flip at {pos} accepted"
+            );
+        }
+        assert_eq!(
+            SecretKey::from_raw(Suite::Paranoid, a.as_raw()).unwrap().public_key(),
+            a.public_key()
         );
     }
 

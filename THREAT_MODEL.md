@@ -49,7 +49,7 @@ Sizes are serialized objects, header included. Timings are criterion medians fro
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `xwing` | 1,222 B | 38 B | 1,126 B | 1,166 B | 1,990 B | 70 B | 3,379 B |
 | `pqbox-max` | 1,671 B | 118 B | 1,671 B | 1,711 B | 2,695 B | 86 B | 4,729 B |
-| `pqbox-paranoid` | 1,359,495 B | 1,372,062 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
+| `pqbox-paranoid` | 1,359,495 B | 1,372,094 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
 
 | Suite | KEM keygen | Encapsulate | Decapsulate | Seal 1 KiB | Open 1 KiB | Sign keygen | Sign | Verify |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

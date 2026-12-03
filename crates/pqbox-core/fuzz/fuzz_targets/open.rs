@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let suite = common::suite(*first);
     let sk = common::kem_key(suite);
-    let mut framed = b"PQB\x01\x21".to_vec();
+    let mut framed = b"PQB\x02\x21".to_vec();
     framed.push(suite.id());
     framed.extend_from_slice(rest);
     assert!(seal::open(sk, &framed).is_err(), "forged sealed box accepted");

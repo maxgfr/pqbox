@@ -36,7 +36,7 @@ def test_constants():
 @pytest.mark.parametrize("suite", FAST_SUITES)
 def test_kem_round_trip(suite):
     pk, sk = pqbox.kem_keygen(suite)
-    assert pk[:3] == b"PQB" and pk[3] == 1
+    assert pk[:3] == b"PQB" and pk[3] == 2
     ct, ss = pqbox.kem_encapsulate(pk)
     assert len(ss) == 32
     assert pqbox.kem_decapsulate(sk, ct) == ss
@@ -130,7 +130,7 @@ def test_header_errors():
         pqbox.seal(b"nope", b"")
     assert exc.value.code == "BadMagic"
     bad = bytearray(pk)
-    bad[3] = 2
+    bad[3] = 3
     with pytest.raises(PqboxError) as exc:
         pqbox.seal(bytes(bad), b"")
     assert exc.value.code == "UnsupportedVersion"

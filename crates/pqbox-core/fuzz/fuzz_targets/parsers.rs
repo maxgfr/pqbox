@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     // Steer into the type-specific parsers: first two bytes pick the type and suite.
     if let [kind, suite, rest @ ..] = data {
         let kinds = [0x01u8, 0x02, 0x03, 0x11, 0x12, 0x13, 0x21, 0x31];
-        let mut framed = b"PQB\x01".to_vec();
+        let mut framed = b"PQB\x02".to_vec();
         framed.push(kinds[usize::from(*kind) % kinds.len()]);
         framed.push(suite % 5);
         framed.extend_from_slice(rest);

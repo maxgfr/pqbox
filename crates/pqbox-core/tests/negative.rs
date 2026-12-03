@@ -67,8 +67,11 @@ fn check_framing<T: std::fmt::Debug>(bytes: &[u8], parse: impl Fn(&[u8]) -> Resu
     b[0] ^= 1;
     assert_eq!(parse(&b).unwrap_err(), Error::BadMagic);
     let mut b = bytes.to_vec();
-    b[3] = 2;
-    assert_eq!(parse(&b).unwrap_err(), Error::UnsupportedVersion(2));
+    b[3] = 3;
+    assert_eq!(parse(&b).unwrap_err(), Error::UnsupportedVersion(3));
+    let mut b = bytes.to_vec();
+    b[3] = 1;
+    assert_eq!(parse(&b).unwrap_err(), Error::UnsupportedVersion(1));
     let mut b = bytes.to_vec();
     b[4] = 0x7e;
     assert_eq!(parse(&b).unwrap_err(), Error::UnknownKind(0x7e));

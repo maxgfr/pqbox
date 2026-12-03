@@ -5,25 +5,30 @@
 //! | Offset | Size | Value |
 //! |---|---|---|
 //! | 0 | 3 | magic `PQB` (`0x50 0x51 0x42`) |
-//! | 3 | 1 | format version (`0x01`) |
+//! | 3 | 1 | format version (`0x02`) |
 //! | 4 | 1 | object type ([`Kind`]) |
 //! | 5 | 1 | suite id ([`crate::Suite`]); for AEAD ciphertexts, the cipher id ([`crate::aead::Algorithm`]) |
 //!
 //! The body layout depends on the version, the type and the suite, and is documented on each
 //! type. Parsers dispatch on the version byte: a future version adds a new arm next to
-//! [`VERSION_1`] while the older arms stay, so objects written by older releases remain readable.
-//! Unknown versions are rejected with [`Error::UnsupportedVersion`].
+//! [`VERSION_2`] while the older arms stay, so objects written by released versions remain
+//! readable. Unknown versions are rejected with [`Error::UnsupportedVersion`].
+//!
+//! Version 2 is the first released format. Version 1 was a pre-release layout (its
+//! `pqbox-paranoid` KEM secret key did not bind the public key) and is not read: no release ever
+//! wrote it. The `pqbox/v1/...` domain-separation labels of the combiners, sealed boxes and
+//! signatures are protocol constants, independent of the wire format version, and did not change.
 
 use crate::{Error, Result};
 
 /// The magic bytes every object starts with.
 pub const MAGIC: [u8; 3] = *b"PQB";
-/// Format version 1.
-pub const VERSION_1: u8 = 0x01;
+/// Format version 2, the current one.
+pub const VERSION_2: u8 = 0x02;
 /// The version this build writes.
-pub const CURRENT_VERSION: u8 = VERSION_1;
+pub const CURRENT_VERSION: u8 = VERSION_2;
 /// Every version this build reads.
-pub const SUPPORTED_VERSIONS: &[u8] = &[VERSION_1];
+pub const SUPPORTED_VERSIONS: &[u8] = &[VERSION_2];
 /// Header length.
 pub const HEADER_LEN: usize = 6;
 
@@ -196,7 +201,7 @@ mod tests {
     #[test]
     fn header_round_trip() {
         let bytes = encode(Kind::Signature, 2, &[b"body"]);
-        assert_eq!(&bytes[..6], b"PQB\x01\x13\x02");
+        assert_eq!(&bytes[..6], b"PQB\x02\x13\x02");
         let (h, body) = parse(&bytes).unwrap();
         assert_eq!(h, Header::current(Kind::Signature, 2));
         assert_eq!(body, b"body");
@@ -204,13 +209,15 @@ mod tests {
 
     #[test]
     fn rejects_bad_headers() {
-        assert_eq!(parse(b"PQB\x01\x01"), Err(Error::BadMagic));
+        assert_eq!(parse(b"PQB\x02\x01"), Err(Error::BadMagic));
         assert_eq!(parse(b"XQB\x01\x01\x02"), Err(Error::BadMagic));
-        assert_eq!(parse(b"PQB\x02\x01\x02"), Err(Error::UnsupportedVersion(2)));
+        assert_eq!(parse(b"PQB\x03\x01\x02"), Err(Error::UnsupportedVersion(3)));
+        // The pre-release version 1 is not read.
+        assert_eq!(parse(b"PQB\x01\x01\x02"), Err(Error::UnsupportedVersion(1)));
         assert_eq!(parse(b"PQB\x00\x01\x02"), Err(Error::UnsupportedVersion(0)));
-        assert_eq!(parse(b"PQB\x01\x7f\x02"), Err(Error::UnknownKind(0x7f)));
+        assert_eq!(parse(b"PQB\x02\x7f\x02"), Err(Error::UnknownKind(0x7f)));
         assert!(matches!(
-            expect(b"PQB\x01\x01\x02", Kind::Signature),
+            expect(b"PQB\x02\x01\x02", Kind::Signature),
             Err(Error::WrongKind { .. })
         ));
     }

@@ -60,7 +60,7 @@ describe("metadata", () => {
 describe.each(SUITES.map((s) => [s] as [Suite]))("suite %s", (suite) => {
   it("KEM, sealed box and signature round trips", () => {
     const kem = kemKeygen(suite);
-    expect(Array.from(kem.publicKey.slice(0, 6))).toEqual([0x50, 0x51, 0x42, 0x01, 0x01, SUITES.indexOf(suite) + 1]);
+    expect(Array.from(kem.publicKey.slice(0, 6))).toEqual([0x50, 0x51, 0x42, 0x02, 0x01, SUITES.indexOf(suite) + 1]);
     const { ciphertext, sharedSecret } = kemEncapsulate(kem.publicKey);
     expect(sharedSecret.length).toBe(32);
     expect(toHex(kemDecapsulate(kem.secretKey, ciphertext))).toBe(toHex(sharedSecret));
@@ -107,9 +107,9 @@ describe("wrong keys and suites", () => {
     const a = kemKeygen();
     expect(codeOf(() => seal(text("not a key"), text("x")))).toBe("BadMagic");
     expect(codeOf(() => open(a.publicKey, text("x")))).toBe("WrongKind");
-    const v2 = a.publicKey.slice();
-    v2[3] = 2;
-    expect(codeOf(() => seal(v2, text("x")))).toBe("UnsupportedVersion");
+    const v3 = a.publicKey.slice();
+    v3[3] = 3;
+    expect(codeOf(() => seal(v3, text("x")))).toBe("UnsupportedVersion");
     const s9 = a.publicKey.slice();
     s9[5] = 9;
     expect(codeOf(() => seal(s9, text("x")))).toBe("UnknownSuite");

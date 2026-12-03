@@ -92,7 +92,7 @@ proptest! {
 
     #[test]
     fn parsers_never_panic_with_valid_header(kind in prop::sample::select(vec![0x01u8, 0x02, 0x03, 0x11, 0x12, 0x13, 0x21, 0x31]), suite in 0u8..5, body in proptest::collection::vec(any::<u8>(), 0..8192)) {
-        let mut data = b"PQB\x01".to_vec();
+        let mut data = b"PQB\x02".to_vec();
         data.push(kind);
         data.push(suite);
         data.extend_from_slice(&body);

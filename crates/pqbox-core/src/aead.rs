@@ -13,7 +13,7 @@ use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use zeroize::Zeroizing;
 
-use crate::format::{self, Kind, VERSION_1};
+use crate::format::{self, Kind, VERSION_2};
 
 use crate::{Error, Result, Rng};
 
@@ -119,7 +119,7 @@ pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     let (h, body) = format::expect(data, Kind::AeadCiphertext)?;
     let alg = Algorithm::from_id(h.suite)?;
     match h.version {
-        VERSION_1 => {
+        VERSION_2 => {
             if body.len() < alg.nonce_len() + TAG_LEN {
                 return Err(Error::InvalidLength("AEAD ciphertext"));
             }

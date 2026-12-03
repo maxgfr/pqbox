@@ -91,7 +91,7 @@ show orders of magnitude, not guarantees.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `xwing` | 1,222 B | 38 B | 1,126 B | 1,166 B | 1,990 B | 70 B | 3,379 B |
 | `pqbox-max` | 1,671 B | 118 B | 1,671 B | 1,711 B | 2,695 B | 86 B | 4,729 B |
-| `pqbox-paranoid` | 1,359,495 B | 1,372,062 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
+| `pqbox-paranoid` | 1,359,495 B | 1,372,094 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
 
 | Suite | KEM keygen | Encapsulate | Decapsulate | Seal 1 KiB | Open 1 KiB | Sign keygen | Sign | Verify |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -205,12 +205,15 @@ by others.
 
 ## Wire format
 
-Every object is `"PQB" ‖ version (0x01) ‖ type ‖ suite ‖ body`. Types: KEM public key `0x01`,
+Every object is `"PQB" ‖ version (0x02) ‖ type ‖ suite ‖ body`. Types: KEM public key `0x01`,
 KEM secret key `0x02`, KEM ciphertext `0x03`, signing public key `0x11`, signing secret key
 `0x12`, signature `0x13`, sealed box `0x21`, AEAD ciphertext `0x31` (where the suite byte is the
 cipher: `0x01` XChaCha20-Poly1305, `0x02` AES-256-GCM). Parsers dispatch on the version and
 reject unknown versions with `UnsupportedVersion`, so future versions can be added while older
-objects stay readable. The body layouts are documented in [`format.rs`](crates/pqbox-core/src/format.rs),
+objects stay readable. Version 2 is the first released format; the pre-release version 1 is not
+read. A `pqbox-paranoid` KEM secret key ends with the fingerprint (SHA3-256) of its whole public
+key, checked when it is parsed, so an embedded McEliece public key that does not belong to the key
+is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/src/format.rs),
 [`kem.rs`](crates/pqbox-core/src/kem.rs), [`sign.rs`](crates/pqbox-core/src/sign.rs) and
 [`seal.rs`](crates/pqbox-core/src/seal.rs).
 
