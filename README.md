@@ -87,11 +87,11 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-768 / ML-KEM-1024 (FIPS 203) | `ml-kem` 0.3.3 |
+| KEM | ML-KEM-768 / ML-KEM-1024 (FIPS 203) | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 |
-| Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.1 |
+| Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
 | Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0-rc.5 (release candidate) |
 | Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 |
 | Sealed box | suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305 | |

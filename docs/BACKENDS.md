@@ -21,7 +21,8 @@ Machine: Apple M5 laptop (arm64, 16 GB), macOS 27.2.1, rustc 1.99.0, release pro
 operation draws its randomness from the operating system, as in real use. Signatures are over a
 1 KiB message with an empty context, hedged (randomized).
 
-Versions: `ml-kem` 0.3.3, `ml-dsa` 0.1.1, `p384` 0.14.0 (pqbox's pins); `libcrux-ml-kem` 0.0.12,
+Versions: `ml-kem` 0.3.3, `ml-dsa` 0.1.1, `p384` 0.14.0 (pqbox's pins when measured; the
+workspace has since moved to the `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 patch releases); `libcrux-ml-kem` 0.0.12,
 `libcrux-ml-dsa` 0.0.12; `aws-lc-rs` 1.19.0 with `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0, the default,
 non-FIPS build).
 
@@ -119,8 +120,8 @@ Four RustSec advisories hit its unverified code in 2026, all fixed before 0.0.12
   ([AWS-LC README](https://github.com/aws/aws-lc/blob/v5.12.0/README.md)).
 
 **RustCrypto.** No formal verification. The
-[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.3/ml-kem/README.md),
-[`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.1/ml-dsa/README.md) and
+[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.4/ml-kem/README.md),
+[`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.2/ml-dsa/README.md) and
 [`p384`](https://github.com/RustCrypto/elliptic-curves/blob/p384/v0.14.0/p384/README.md) READMEs
 state they have never been independently audited. `ml-dsa` had a timing side channel,
 [RUSTSEC-2025-0144](https://rustsec.org/advisories/RUSTSEC-2025-0144.html), fixed in 0.1.0-rc.3,
