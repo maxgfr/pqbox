@@ -112,6 +112,15 @@ ARGON2_MAX_T_COST: Final[int]
 ARGON2_MAX_P_COST: Final[int]
 """Default limit on the Argon2id lanes, 8."""
 
+ARGON2_MIN_SALT_LENGTH: Final[int]
+"""Shortest salt :func:`password_derive_key` accepts, 16 bytes."""
+
+ARGON2_MIN_KEY_LENGTH: Final[int]
+"""Shortest key :func:`password_derive_key` derives, 16 bytes."""
+
+ARGON2_MAX_KEY_LENGTH: Final[int]
+"""Longest key :func:`password_derive_key` derives, 64 bytes."""
+
 def hkdf_sha256(ikm: bytes, salt: bytes = b"", info: bytes = b"", length: int = 32) -> bytes:
     """HKDF-SHA-256 (RFC 5869).
 
@@ -164,4 +173,30 @@ def password_verify(
     a malformed string or one whose costs exceed the limits. The costs are checked before any
     memory is allocated. Raise the limits only for PHC strings from a trusted source: at the
     defaults, one verification uses up to 256 MiB and about a second of CPU.
+    """
+
+def password_generate_salt() -> bytes:
+    """A fresh random 16-byte salt for :func:`password_derive_key`."""
+
+def password_derive_key(
+    password: Union[bytes, str],
+    salt: bytes,
+    *,
+    length: int = 32,
+    m_cost: int = 65536,
+    t_cost: int = 3,
+    p_cost: int = 1,
+    max_m_cost: int = 262144,
+    max_t_cost: int = 10,
+    max_p_cost: int = 8,
+) -> bytes:
+    """Derive a key from a password and a stored salt with Argon2id (version 0x13, no secret, no
+    associated data): the same inputs always give the same key.
+
+    ``salt`` must be at least 16 bytes (use :func:`password_generate_salt` and store it with the
+    data); ``length`` is 16 to 64 bytes. Costs (memory in KiB) default to those of
+    :func:`password_hash` and are checked against the ``max_*`` limits before any memory is
+    allocated; raise the limits only for costs from a trusted source. Anything out of range raises
+    ``PqboxError`` (``"InvalidParams"``). Keep keys for different purposes apart with distinct
+    salts, or expand one derived key with :func:`hkdf_sha256` and one ``info`` label per purpose.
     """

@@ -30,6 +30,12 @@ def main() -> int:
         for a in args:
             p.add_argument(a)
 
+    derive = sub.add_parser("derive-key")
+    derive.add_argument("password")
+    derive.add_argument("salt_hex")
+    for cost in ("m_cost", "t_cost", "p_cost", "length"):
+        derive.add_argument(cost, type=int)
+
     a = parser.parse_args()
     read = lambda p: Path(p).read_bytes()  # noqa: E731
     allow = [s for s in os.environ.get("PQBOX_ALLOW_SUITES", "").split(",") if s]
@@ -45,6 +51,11 @@ def main() -> int:
         Path(a.output).write_bytes(pqbox.open(read(a.sec), read(a.input), allow_suites=allow))
     elif a.cmd == "sign":
         Path(a.output).write_bytes(pqbox.sign(read(a.sec), read(a.input), allow_suites=allow))
+    elif a.cmd == "derive-key":
+        key = pqbox.password_derive_key(
+            a.password, bytes.fromhex(a.salt_hex), length=a.length, m_cost=a.m_cost, t_cost=a.t_cost, p_cost=a.p_cost
+        )
+        print(key.hex())
     elif a.cmd == "verify":
         try:
             ok = pqbox.verify(read(a.pub), read(a.input), read(a.sig), allow_suites=allow)

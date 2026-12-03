@@ -306,6 +306,63 @@ export function passwordHash(password: string | Uint8Array, options: PasswordHas
   return call(() => withPassword(password, (pw) => wasm.passwordHash(pw, m, t, p)));
 }
 
+/** Shortest salt {@link passwordDeriveKey} accepts, in bytes (the length of {@link passwordGenerateSalt}). */
+export const PASSWORD_MIN_SALT_LENGTH = 16;
+/** Shortest key {@link passwordDeriveKey} derives, in bytes. */
+export const PASSWORD_MIN_KEY_LENGTH = 16;
+/** Longest key {@link passwordDeriveKey} derives, in bytes. */
+export const PASSWORD_MAX_KEY_LENGTH = 64;
+
+/** A fresh random 16-byte salt for {@link passwordDeriveKey}; store it with the data. */
+export function passwordGenerateSalt(): Uint8Array {
+  return call(() => wasm.passwordGenerateSalt());
+}
+
+/** Options of {@link passwordDeriveKey}. */
+export interface PasswordDeriveKeyOptions {
+  /** Key length in bytes: an integer from 16 to 64, 32 by default. */
+  length?: number;
+  /** Memory in KiB, 65536 (64 MiB) by default. */
+  mCost?: number;
+  /** Passes, 3 by default. */
+  tCost?: number;
+  /** Lanes, 1 by default. */
+  pCost?: number;
+  /** Largest memory cost accepted, {@link PASSWORD_LIMITS} by default; raise only for costs from a trusted source. */
+  maxMCost?: number;
+  /** Largest number of passes accepted. */
+  maxTCost?: number;
+  /** Largest number of lanes accepted. */
+  maxPCost?: number;
+}
+
+/**
+ * Derives a key from a password and a stored salt with Argon2id (version 0x13, no secret, no
+ * associated data): the same inputs always give the same key. Strings are UTF-8 encoded.
+ *
+ * The salt must be at least 16 bytes ({@link passwordGenerateSalt}); costs default to those of
+ * {@link passwordHash} and are checked against the limits before any memory is allocated. Throws
+ * `PqboxError` (`InvalidParams`) for anything out of range. Keep keys for different purposes
+ * apart with distinct salts, or expand one derived key with {@link hkdfSha256} and one `info`
+ * label per purpose.
+ */
+export function passwordDeriveKey(
+  password: string | Uint8Array,
+  salt: Uint8Array,
+  options: PasswordDeriveKeyOptions = {},
+): Uint8Array {
+  const length = intOption(options.length, 32, PASSWORD_MAX_KEY_LENGTH, "derived key length out of range");
+  const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
+  const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
+  const p = intOption(options.pCost, 1, U32_MAX, "Argon2 p_cost out of range");
+  const maxM = intOption(options.maxMCost, PASSWORD_LIMITS.maxMCost, U32_MAX, "Argon2 maxMCost out of range");
+  const maxT = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
+  const maxP = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");
+  return call(() =>
+    withPassword(password, (pw) => wasm.passwordDeriveKey(pw, salt, length, m, t, p, maxM, maxT, maxP)),
+  );
+}
+
 /**
  * Cost limits of {@link passwordVerify}, {@link PASSWORD_LIMITS} by default. Raise them only for
  * PHC strings from a trusted source: at the limits, one verification uses 256 MiB and about a

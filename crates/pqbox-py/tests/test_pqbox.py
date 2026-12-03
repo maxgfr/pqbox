@@ -319,3 +319,62 @@ def test_password_limits_opt_in_and_argument_checks():
     assert exc.value.code == "InvalidParams"
     with pytest.raises(TypeError):
         pqbox.password_hash("pw", m_cost="256")
+
+
+# Known answers of password_derive_key (the same as the Rust KATs in password.rs), cross-checked
+# with OpenSSL's Argon2id through Node's crypto.argon2Sync.
+KAT_SALT = bytes(range(16))
+KAT_FAST = bytes.fromhex("8b34e4a5888ab048e962c074a314d5454f4f25bd88abe8e3d021388672c1d1a4")
+KAT_DEFAULT = bytes.fromhex("0d1a3c6523c8f06e4e0af9c515aa5b5448cfebd6838f2d52c3d8b6ef8ddc3c2e")
+KAT_LONG = bytes.fromhex(
+    "914828cf539677b4fd45fd184695a148aa8df256471ad940ae873426074e91c8"
+    "80ebdc5db5916dbcdc6f0d365eb21ee54acc19a3e53bc9ecfd60d6e80ff1c88b"
+)
+FAST_KDF = {"m_cost": 256, "t_cost": 1, "p_cost": 1}
+
+
+def test_password_derive_key_known_answers():
+    pw = "correct horse battery staple"
+    assert pqbox.password_derive_key(pw, KAT_SALT, **FAST_KDF) == KAT_FAST
+    assert pqbox.password_derive_key(pw.encode(), KAT_SALT, **FAST_KDF) == KAT_FAST
+    assert pqbox.password_derive_key(pw, KAT_SALT) == KAT_DEFAULT
+    assert pqbox.password_derive_key("pässwörd", b"\xa5" * 32, length=64, **FAST_KDF) == KAT_LONG
+
+
+def test_password_derive_key_round_trip():
+    salt = pqbox.password_generate_salt()
+    assert len(salt) == pqbox.ARGON2_MIN_SALT_LENGTH == 16
+    assert pqbox.password_generate_salt() != salt
+    key = pqbox.password_derive_key("pw", salt, **FAST_KDF)
+    assert len(key) == 32
+    assert pqbox.password_derive_key("pw", salt, **FAST_KDF) == key
+    assert pqbox.password_derive_key("pW", salt, **FAST_KDF) != key
+    assert pqbox.password_derive_key("pw", pqbox.password_generate_salt(), **FAST_KDF) != key
+    assert len(pqbox.password_derive_key("pw", salt, length=16, **FAST_KDF)) == 16
+
+
+def test_password_derive_key_argument_checks():
+    assert (pqbox.ARGON2_MIN_KEY_LENGTH, pqbox.ARGON2_MAX_KEY_LENGTH) == (16, 64)
+    salt = bytes(16)
+    bad_calls = [
+        lambda: pqbox.password_derive_key("pw", bytes(15), **FAST_KDF),
+        lambda: pqbox.password_derive_key("pw", salt, length=15, **FAST_KDF),
+        lambda: pqbox.password_derive_key("pw", salt, length=65, **FAST_KDF),
+        lambda: pqbox.password_derive_key("pw", salt, length=-1, **FAST_KDF),
+        lambda: pqbox.password_derive_key("pw", salt, m_cost=1, t_cost=1),
+        lambda: pqbox.password_derive_key("pw", salt, m_cost=2**32),
+        lambda: pqbox.password_derive_key("pw", salt, m_cost=262145, t_cost=1),
+        lambda: pqbox.password_derive_key("pw", salt, m_cost=256, t_cost=11),
+        lambda: pqbox.password_derive_key("pw", salt, m_cost=256, t_cost=1, p_cost=9),
+    ]
+    for call in bad_calls:
+        start = time.monotonic()
+        with pytest.raises(PqboxError) as exc:
+            call()
+        assert exc.value.code == "InvalidParams"
+        assert time.monotonic() - start < 1.0
+    # Costs above the default limits need the explicit opt-in.
+    key = pqbox.password_derive_key("pw", salt, m_cost=256, t_cost=11, max_t_cost=11)
+    assert len(key) == 32
+    with pytest.raises(TypeError):
+        pqbox.password_derive_key("pw", salt, length="32")

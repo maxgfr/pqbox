@@ -4,6 +4,9 @@ import {
   DEFAULT_SUITE,
   HKDF_MAX_LENGTH,
   PASSWORD_LIMITS,
+  PASSWORD_MAX_KEY_LENGTH,
+  PASSWORD_MIN_KEY_LENGTH,
+  PASSWORD_MIN_SALT_LENGTH,
   PqboxError,
   SUITES,
   type Suite,
@@ -19,6 +22,8 @@ import {
   kemEncapsulate,
   kemKeygen,
   open,
+  passwordDeriveKey,
+  passwordGenerateSalt,
   passwordHash,
   passwordVerify,
   seal,
@@ -258,5 +263,62 @@ describe("passwords", () => {
   it("verifies the Argon2 reference PHC string", () => {
     const phc = "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4";
     expect(passwordVerify("password", phc)).toBe(true);
+  });
+});
+
+describe("password key derivation", () => {
+  // The Rust and Python KATs, cross-checked with OpenSSL's Argon2id (Node's crypto.argon2Sync).
+  const salt = Uint8Array.from({ length: 16 }, (_, i) => i);
+  const fast = { mCost: 256, tCost: 1, pCost: 1 };
+
+  it("matches the known answers", () => {
+    const pw = "correct horse battery staple";
+    expect(toHex(passwordDeriveKey(pw, salt, fast))).toBe(
+      "8b34e4a5888ab048e962c074a314d5454f4f25bd88abe8e3d021388672c1d1a4",
+    );
+    expect(toHex(passwordDeriveKey(text(pw), salt, fast))).toBe(
+      "8b34e4a5888ab048e962c074a314d5454f4f25bd88abe8e3d021388672c1d1a4",
+    );
+    expect(toHex(passwordDeriveKey(pw, salt))).toBe(
+      "0d1a3c6523c8f06e4e0af9c515aa5b5448cfebd6838f2d52c3d8b6ef8ddc3c2e",
+    );
+    expect(toHex(passwordDeriveKey("pässwörd", new Uint8Array(32).fill(0xa5), { ...fast, length: 64 }))).toBe(
+      "914828cf539677b4fd45fd184695a148aa8df256471ad940ae873426074e91c8" +
+        "80ebdc5db5916dbcdc6f0d365eb21ee54acc19a3e53bc9ecfd60d6e80ff1c88b",
+    );
+  });
+
+  it("is deterministic and bound to the password and the salt", () => {
+    const s = passwordGenerateSalt();
+    expect(s.length).toBe(PASSWORD_MIN_SALT_LENGTH);
+    expect(toHex(passwordGenerateSalt())).not.toBe(toHex(s));
+    const key = passwordDeriveKey("pw", s, fast);
+    expect(key.length).toBe(32);
+    expect(toHex(passwordDeriveKey("pw", s, fast))).toBe(toHex(key));
+    expect(toHex(passwordDeriveKey("pW", s, fast))).not.toBe(toHex(key));
+    expect(toHex(passwordDeriveKey("pw", passwordGenerateSalt(), fast))).not.toBe(toHex(key));
+    expect(passwordDeriveKey("pw", s, { ...fast, length: 16 }).length).toBe(16);
+  });
+
+  it("refuses bad salts, lengths and costs before any work", () => {
+    expect([PASSWORD_MIN_SALT_LENGTH, PASSWORD_MIN_KEY_LENGTH, PASSWORD_MAX_KEY_LENGTH]).toEqual([16, 16, 64]);
+    const bad: Array<() => unknown> = [
+      () => passwordDeriveKey("pw", new Uint8Array(15), fast),
+      () => passwordDeriveKey("pw", salt, { ...fast, length: 15 }),
+      () => passwordDeriveKey("pw", salt, { ...fast, length: 65 }),
+      () => passwordDeriveKey("pw", salt, { ...fast, length: 32.5 }),
+      () => passwordDeriveKey("pw", salt, { mCost: 1, tCost: 1 }),
+      () => passwordDeriveKey("pw", salt, { mCost: -1 }),
+      () => passwordDeriveKey("pw", salt, { mCost: 262145, tCost: 1 }),
+      () => passwordDeriveKey("pw", salt, { ...fast, tCost: 11 }),
+      () => passwordDeriveKey("pw", salt, { ...fast, pCost: 9 }),
+    ];
+    for (const f of bad) {
+      const start = performance.now();
+      expect(codeOf(f)).toBe("InvalidParams");
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+    // Higher costs need the explicit opt-in.
+    expect(passwordDeriveKey("pw", salt, { ...fast, tCost: 11, maxTCost: 11 }).length).toBe(32);
   });
 });

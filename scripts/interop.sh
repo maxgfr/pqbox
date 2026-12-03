@@ -95,4 +95,22 @@ for suite in "${SUITES[@]}"; do
   done
   echo "ok $suite: 27 seal/open, 27 sign/verify and 27 wrong-message checks across rust, python and js"
 done
+# Password key derivation: Python and JavaScript derive the same Argon2id keys, from the frozen
+# known answer that the Rust tests pin (crates/pqbox-core/src/password.rs) and from a random
+# password and salt.
+KAT_SALT=000102030405060708090a0b0c0d0e0f
+KAT_KEY=8b34e4a5888ab048e962c074a314d5454f4f25bd88abe8e3d021388672c1d1a4
+for tool in py js; do
+  if [ "$tool" = py ]; then run=$PY; else run=$JS; fi
+  got=$($run derive-key "correct horse battery staple" "$KAT_SALT" 256 1 1 32)
+  [ "$got" = "$KAT_KEY" ] || { echo "FAIL derive-key: $tool gave $got for the known answer"; exit 1; }
+  pass=$((pass + 1))
+done
+password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+salt=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+py_key=$($PY derive-key "$password" "$salt" 1024 2 2 48)
+js_key=$($JS derive-key "$password" "$salt" 1024 2 2 48)
+[ "$py_key" = "$js_key" ] || { echo "FAIL derive-key: python $py_key, js $js_key"; exit 1; }
+pass=$((pass + 1))
+echo "ok derive-key: python and js match the rust known answer and each other"
 echo "interop: $pass checks passed"

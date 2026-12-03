@@ -285,6 +285,50 @@ pub fn password_hash(password: Vec<u8>, m_cost: f64, t_cost: f64, p_cost: f64) -
     password::hash_password(&password, params, &mut rng()).map_err(err)
 }
 
+/// A fresh random 16-byte salt for [`password_derive_key`].
+#[wasm_bindgen(js_name = passwordGenerateSalt)]
+#[must_use]
+pub fn password_generate_salt() -> Vec<u8> {
+    password::generate_salt(&mut rng()).to_vec()
+}
+
+/// Derives a key from a password and a stored salt with Argon2id (version 0x13, no secret, no
+/// associated data).
+///
+/// # Errors
+/// `InvalidParams` for a salt shorter than 16 bytes, a length outside `16..=64`, or costs that
+/// are out of range or above the given limits (checked before any memory is allocated).
+#[wasm_bindgen(js_name = passwordDeriveKey)]
+#[allow(clippy::too_many_arguments)]
+pub fn password_derive_key(
+    password: Vec<u8>,
+    salt: &[u8],
+    length: f64,
+    m_cost: f64,
+    t_cost: f64,
+    p_cost: f64,
+    max_m_cost: f64,
+    max_t_cost: f64,
+    max_p_cost: f64,
+) -> Result<Uint8Array, JsError> {
+    let password = Zeroizing::new(password);
+    const MAX: u32 = 64;
+    const _: () = assert!(MAX as usize == password::MAX_KEY_LEN);
+    let length = int_arg(length, MAX, "derived key length out of range")? as usize;
+    let params = password::Params {
+        m_cost: int_arg(m_cost, u32::MAX, "Argon2 m_cost out of range")?,
+        t_cost: int_arg(t_cost, u32::MAX, "Argon2 t_cost out of range")?,
+        p_cost: int_arg(p_cost, u32::MAX, "Argon2 p_cost out of range")?,
+    };
+    let limits = password::Limits {
+        max_m_cost: int_arg(max_m_cost, u32::MAX, "Argon2 maxMCost out of range")?,
+        max_t_cost: int_arg(max_t_cost, u32::MAX, "Argon2 maxTCost out of range")?,
+        max_p_cost: int_arg(max_p_cost, u32::MAX, "Argon2 maxPCost out of range")?,
+    };
+    let key = password::derive_key_with_limits(&password, salt, params, limits, length).map_err(err)?;
+    Ok(js_bytes(key.as_bytes()))
+}
+
 /// Checks a password: `false` on mismatch, an error for an invalid hash string or one whose costs
 /// exceed the given limits (checked before any memory is allocated).
 ///

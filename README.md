@@ -100,7 +100,7 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 | AEAD | XChaCha20-Poly1305 (default), AES-256-GCM | `chacha20poly1305` 0.11.0, `aes-gcm` 0.11.1 |
 | KDF / MAC | HKDF-SHA-256, HMAC-SHA-256 | `hkdf` 0.13.0, `hmac` 0.13.0 |
 | Hash | SHA-256, SHA3-256, BLAKE3 | `sha2` 0.11.1, `sha3` 0.12.0, `blake3` 1.8.9 |
-| Password | Argon2id (64 MiB, t=3, p=1 by default; verification capped at 256 MiB, t=10, p=8), PHC strings | `argon2` 0.6.0 |
+| Password | Argon2id (64 MiB, t=3, p=1 by default; verification and key derivation capped at 256 MiB, t=10, p=8): PHC strings, and keys derived from a password and a stored salt | `argon2` 0.6.0 |
 
 Symmetric keys are always 256-bit.
 
@@ -145,7 +145,7 @@ and `pqbox selftest` checks the installed binary offline.
 ### Rust
 
 ```rust
-use pqbox::{Suite, SuitePolicy, kem, seal, sign};
+use pqbox::{Suite, SuitePolicy, aead, kem, password, seal, sign};
 use rand_core::UnwrapErr;
 
 let mut rng = UnwrapErr(getrandom::SysRng); // getrandom 0.4 with the `sys_rng` feature
@@ -170,6 +170,12 @@ let bytes = legacy.public_key().to_bytes();
 assert!(kem::PublicKey::from_bytes(&bytes).is_err()); // SuiteNotAllowed
 let policy = SuitePolicy::DEFAULT.allow(Suite::XWing);
 let pk = kem::PublicKey::from_bytes_with_policy(&bytes, policy)?;
+
+// A key derived from a password: store the salt (and the costs) with the data, and derive the
+// same key again later. Argon2id, 64 MiB, 3 passes, 1 lane by default; the key is wiped on drop.
+let salt = password::generate_salt(&mut rng);
+let key = password::derive_key(b"correct horse battery staple", &salt, password::Params::default(), 32)?;
+let ct = aead::encrypt(aead::Algorithm::XChaCha20Poly1305, key.as_bytes(), b"data", b"header", &mut rng)?;
 # Ok::<(), pqbox::Error>(())
 ```
 
@@ -197,12 +203,17 @@ assert pqbox.decrypt(key, ct, aad=b"header") == b"data"
 
 phc = pqbox.password_hash("correct horse battery staple")
 assert pqbox.password_verify("correct horse battery staple", phc)
+
+# A key derived from a password and a stored salt (Argon2id, same defaults as password_hash).
+salt = pqbox.password_generate_salt()          # 16 random bytes: store them with the data
+key = pqbox.password_derive_key("correct horse battery staple", salt)   # 32 bytes
+assert pqbox.password_derive_key("correct horse battery staple", salt) == key
 ```
 
 ### JavaScript / TypeScript
 
 ```ts
-import { kemKeygen, seal, open, signKeygen, sign, verify, blake3 } from "pqbox";
+import { kemKeygen, seal, open, signKeygen, sign, verify, blake3, passwordDeriveKey, passwordGenerateSalt } from "pqbox";
 
 const { publicKey, secretKey } = kemKeygen(); // "pqbox-max"
 const box = seal(publicKey, new TextEncoder().encode("hello"));
@@ -219,6 +230,10 @@ console.log(blake3(msg));
 const legacy = kemKeygen("xwing");
 const box2 = seal(legacy.publicKey, msg, { allowSuites: ["xwing"] });
 open(legacy.secretKey, box2, { allowSuites: ["xwing"] });
+
+// A key derived from a password and a stored salt (Argon2id, same defaults as passwordHash).
+const salt = passwordGenerateSalt(); // 16 random bytes: store them with the data
+const key = passwordDeriveKey("correct horse battery staple", salt); // 32 bytes
 ```
 
 Errors are thrown as `PqboxError` (in Python, raised as `pqbox.PqboxError`, a `ValueError`). They
@@ -307,6 +322,16 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
   more expensive hashes from a trusted source, raise the limits explicitly:
   `verify_password_with_limits` in Rust, `max_m_cost`/`max_t_cost`/`max_p_cost` in Python,
   `{ maxMCost, maxTCost, maxPCost }` in JavaScript.
+- **Keys derived from passwords.** `password::derive_key` (Python `password_derive_key`,
+  JavaScript `passwordDeriveKey`) is plain Argon2id (version 0x13, no secret, no associated
+  data), so it matches other Argon2 libraries given the same inputs. It needs a salt of at least
+  16 bytes (`generate_salt` makes one; store it, and the costs, next to the data) and derives 16
+  to 64 bytes, 32 by default. The costs default to 64 MiB, 3 passes and 1 lane, and are held to
+  the same limits as verification, with the same opt-in to raise them. Choose the highest memory
+  cost your slowest target can afford (RFC 9106 suggests 64 MiB with 3 passes when 2 GiB is too
+  much), and never lower the costs of existing data. There is no context input: keep keys for
+  different purposes apart with distinct salts, or derive one key and expand it with HKDF-SHA-256
+  using one `info` label per purpose.
 - **AES-256-GCM nonce limit.** `encrypt` draws a random nonce per message. AES-256-GCM's nonce is
   96 bits, so encrypt at most about 2^32 messages under one key (NIST SP 800-38D) and rotate it
   after that. XChaCha20-Poly1305, the default, has a 192-bit nonce and no practical limit: prefer

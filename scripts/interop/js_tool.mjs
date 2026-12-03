@@ -6,6 +6,7 @@
 //   open SEC IN OUT
 //   sign SEC IN OUT
 //   verify PUB IN SIG              exit 0 when valid, 1 otherwise
+//   derive-key PASSWORD SALT_HEX M T P LEN   prints the Argon2id key in hex
 //
 // PQBOX_ALLOW_SUITES (comma-separated) lists the suites accepted besides pqbox-max.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ const read = (p) => new Uint8Array(readFileSync(p));
 const opts = { allowSuites: (process.env.PQBOX_ALLOW_SUITES ?? "").split(",").filter(Boolean) };
 
 function usage() {
-  console.error("usage: js_tool.mjs keygen kem|sign SUITE PREFIX | seal PUB IN OUT | open SEC IN OUT | sign SEC IN OUT | verify PUB IN SIG");
+  console.error("usage: js_tool.mjs keygen kem|sign SUITE PREFIX | seal PUB IN OUT | open SEC IN OUT | sign SEC IN OUT | verify PUB IN SIG | derive-key PASSWORD SALT_HEX M T P LEN");
   process.exit(2);
 }
 
@@ -52,6 +53,19 @@ try {
       const [pub, input, sig] = args;
       if (!sig) usage();
       process.exit(pqbox.verify(read(pub), read(input), read(sig), opts) ? 0 : 1);
+      break;
+    }
+    case "derive-key": {
+      const [password, saltHex, m, t, p, length] = args;
+      if (!length) usage();
+      const salt = Uint8Array.from(saltHex.match(/../g) ?? [], (b) => Number.parseInt(b, 16));
+      const key = pqbox.passwordDeriveKey(password, salt, {
+        mCost: Number(m),
+        tCost: Number(t),
+        pCost: Number(p),
+        length: Number(length),
+      });
+      console.log(Buffer.from(key).toString("hex"));
       break;
     }
     default:

@@ -176,6 +176,12 @@ For everything else, use `pqbox-max`.
   XChaCha20-Poly1305 (the default, 192-bit nonce).
 - **Metadata.** Object sizes reveal the suite and roughly the plaintext length; pqbox does no
   padding.
+- **Keys derived from passwords** (`password::derive_key`) are only as strong as the password
+  and the costs: anyone holding the data and its stored salt can mount an offline guessing attack
+  at the chosen Argon2id cost. Use the default costs (64 MiB, 3 passes) or higher; costs read
+  back from stored data are held to the same limits as verification unless the caller raises
+  them. The salt prevents precomputation, not guessing, and must be unique per password and
+  purpose; Argon2id takes no context here, so purposes are separated by salts or by HKDF labels.
 - **Password hashing** slows down brute force but does not save weak passwords. Verifying a PHC
   string from an untrusted source costs at most 256 MiB and about a second of CPU with the
   default limits (more if the caller raises them); rate-limit verification attempts.

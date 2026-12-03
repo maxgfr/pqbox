@@ -340,6 +340,64 @@ fn password_verify(
     }
 }
 
+#[pyfunction]
+fn password_generate_salt<'py>(py: Python<'py>) -> Bound<'py, PyBytes> {
+    bytes(py, &password::generate_salt(&mut rng()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    password,
+    salt,
+    *,
+    length = None,
+    m_cost = None,
+    t_cost = None,
+    p_cost = None,
+    max_m_cost = None,
+    max_t_cost = None,
+    max_p_cost = None
+))]
+#[allow(clippy::too_many_arguments)]
+fn password_derive_key<'py>(
+    py: Python<'py>,
+    password: Password,
+    salt: &[u8],
+    length: Option<&Bound<'py, PyAny>>,
+    m_cost: Option<&Bound<'py, PyAny>>,
+    t_cost: Option<&Bound<'py, PyAny>>,
+    p_cost: Option<&Bound<'py, PyAny>>,
+    max_m_cost: Option<&Bound<'py, PyAny>>,
+    max_t_cost: Option<&Bound<'py, PyAny>>,
+    max_p_cost: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let length = match length {
+        None => password::DEFAULT_KEY_LEN,
+        Some(v) => usize::try_from(int_arg(
+            v,
+            password::MAX_KEY_LEN as u64,
+            "derived key length out of range",
+        )?)
+        .map_err(|_| err(Error::InvalidParams("derived key length out of range")))?,
+    };
+    let params = password::Params {
+        m_cost: cost_arg(m_cost, password::DEFAULT_M_COST, "Argon2 m_cost out of range")?,
+        t_cost: cost_arg(t_cost, password::DEFAULT_T_COST, "Argon2 t_cost out of range")?,
+        p_cost: cost_arg(p_cost, password::DEFAULT_P_COST, "Argon2 p_cost out of range")?,
+    };
+    let limits = password::Limits {
+        max_m_cost: cost_arg(max_m_cost, password::MAX_M_COST, "Argon2 max_m_cost out of range")?,
+        max_t_cost: cost_arg(max_t_cost, password::MAX_T_COST, "Argon2 max_t_cost out of range")?,
+        max_p_cost: cost_arg(max_p_cost, password::MAX_P_COST, "Argon2 max_p_cost out of range")?,
+    };
+    let pw = password.into_bytes();
+    let salt = salt.to_vec();
+    let key = py
+        .detach(|| password::derive_key_with_limits(&pw, &salt, params, limits, length))
+        .map_err(err)?;
+    Ok(bytes(py, key.as_bytes()))
+}
+
 /// Post-quantum crypto toolkit: hybrid KEMs, sealed boxes, composite signatures, AEAD, KDF,
 /// hashing and Argon2id.
 #[pymodule(name = "pqbox")]
@@ -353,6 +411,9 @@ fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ARGON2_MAX_M_COST", password::MAX_M_COST)?;
     m.add("ARGON2_MAX_T_COST", password::MAX_T_COST)?;
     m.add("ARGON2_MAX_P_COST", password::MAX_P_COST)?;
+    m.add("ARGON2_MIN_SALT_LENGTH", password::MIN_SALT_LEN)?;
+    m.add("ARGON2_MIN_KEY_LENGTH", password::MIN_KEY_LEN)?;
+    m.add("ARGON2_MAX_KEY_LENGTH", password::MAX_KEY_LEN)?;
     m.add("PqboxError", m.py().get_type::<PqboxError>())?;
     m.add_function(wrap_pyfunction!(kem_keygen, m)?)?;
     m.add_function(wrap_pyfunction!(kem_encapsulate, m)?)?;
@@ -374,5 +435,7 @@ fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hash_data, m)?)?;
     m.add_function(wrap_pyfunction!(password_hash, m)?)?;
     m.add_function(wrap_pyfunction!(password_verify, m)?)?;
+    m.add_function(wrap_pyfunction!(password_generate_salt, m)?)?;
+    m.add_function(wrap_pyfunction!(password_derive_key, m)?)?;
     Ok(())
 }

@@ -27,6 +27,10 @@ assert pqbox.decrypt(key, ct, aad=b"header") == b"data"
 digest = pqbox.blake3(b"data")
 phc = pqbox.password_hash("correct horse battery staple")
 assert pqbox.password_verify("correct horse battery staple", phc)
+
+# A key derived from a password and a stored salt (Argon2id, 64 MiB, 3 passes by default).
+salt = pqbox.password_generate_salt()  # store it with the data
+key = pqbox.password_derive_key("correct horse battery staple", salt)  # 32 bytes, same every time
 ```
 
 Suites: `"xwing"` (compat only), `"pqbox-max"` (default), `"pqbox-paranoid"` (adds Classic McEliece

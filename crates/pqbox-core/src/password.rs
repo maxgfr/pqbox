@@ -1,8 +1,32 @@
-//! Password hashing with Argon2id (`argon2`, RFC 9106), producing PHC strings such as
-//! `$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`.
+//! Argon2id (`argon2`, RFC 9106): password hashing to PHC strings such as
+//! `$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`, and key derivation from a password and a
+//! stored salt.
+//!
+//! # Key derivation
+//!
+//! [`derive_key`] is raw Argon2id (version 0x13, no secret, no associated data) of a password and
+//! a salt the application stores next to what it encrypts: the same password, salt, costs and
+//! length always give the same key, so the key can be derived again later instead of being
+//! stored. It is the `Argon2id(password, salt, m, t, p, length)` of RFC 9106 and of other Argon2
+//! libraries (`argon2`'s `hash_password_into`, argon2-cffi's `hash_secret_raw`, Node's
+//! `crypto.argon2`), so keys derived elsewhere with the same inputs match.
+//!
+//! - The salt must be at least [`MIN_SALT_LEN`] (16) bytes; [`generate_salt`] makes a random one.
+//!   Use a fresh salt for every password and purpose, and store it with the data.
+//! - The costs default to those of [`hash_password`] (64 MiB, 3 passes, 1 lane) and are checked
+//!   against [`Limits::DEFAULT`] (256 MiB, 10 passes, 8 lanes) before anything is allocated, as
+//!   in [`verify_password`]. Costs stored with the data come from whoever wrote it:
+//!   [`derive_key_with_limits`] accepts higher ones on purpose.
+//! - Keys are [`MIN_KEY_LEN`] (16) to [`MAX_KEY_LEN`] (64) bytes, 32 by default. For several
+//!   keys, derive one and expand it with [`crate::kdf::hkdf_sha256`], one `info` label per key.
+//! - Domain separation: Argon2id has no context input here, so the output depends only on the
+//!   password, the salt, the costs and the length. Keep keys for different purposes apart with
+//!   distinct salts, or with distinct HKDF labels on top of one derived key; never reuse one
+//!   derived key for two purposes directly.
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Algorithm, Argon2, PasswordHasher, PasswordVerifier, Version};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::{Error, Result, Rng};
 
@@ -12,8 +36,17 @@ pub const DEFAULT_M_COST: u32 = 64 * 1024;
 pub const DEFAULT_T_COST: u32 = 3;
 /// Default parallelism.
 pub const DEFAULT_P_COST: u32 = 1;
-/// Salt length.
+/// Salt length of [`hash_password`] and [`generate_salt`].
 pub const SALT_LEN: usize = 16;
+/// Shortest salt [`derive_key`] accepts (128 bits, as RFC 9106 recommends).
+pub const MIN_SALT_LEN: usize = 16;
+/// Shortest key [`derive_key`] derives.
+pub const MIN_KEY_LEN: usize = 16;
+/// Longest key [`derive_key`] derives. For more key material, expand a derived key with
+/// [`crate::kdf::hkdf_sha256`].
+pub const MAX_KEY_LEN: usize = 64;
+/// Default length of a derived key.
+pub const DEFAULT_KEY_LEN: usize = 32;
 /// The most memory (256 MiB, in KiB) [`verify_password`] and [`hash_password`] agree to spend.
 ///
 /// The costs of a PHC string come from whoever wrote it, so they are capped before any memory is
@@ -153,10 +186,255 @@ pub fn verify_password_with_limits(password: &[u8], phc: &str, limits: Limits) -
     })
 }
 
+/// A fresh random salt of [`SALT_LEN`] (16) bytes for [`derive_key`].
+#[must_use]
+pub fn generate_salt<R: Rng + ?Sized>(rng: &mut R) -> [u8; SALT_LEN] {
+    crate::random(rng)
+}
+
+/// A key derived by [`derive_key`]. Zeroized on drop; compared in constant time; `Debug` is
+/// redacted.
+#[derive(Clone)]
+pub struct DerivedKey(Zeroizing<Vec<u8>>);
+
+impl ZeroizeOnDrop for DerivedKey {}
+
+impl DerivedKey {
+    /// The key bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The key length in bytes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Always `false`: a derived key has at least [`MIN_KEY_LEN`] bytes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl PartialEq for DerivedKey {
+    fn eq(&self, other: &Self) -> bool {
+        crate::ct_eq(&self.0, &other.0)
+    }
+}
+impl Eq for DerivedKey {}
+
+impl core::fmt::Debug for DerivedKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "DerivedKey(<redacted>, {} bytes)", self.0.len())
+    }
+}
+
+/// Derives a `len`-byte key from `password` and `salt` with Argon2id: the same inputs always give
+/// the same key (see the [module documentation](self) for the construction and its use).
+///
+/// # Errors
+/// [`Error::InvalidParams`] for a salt shorter than [`MIN_SALT_LEN`], a length outside
+/// [`MIN_KEY_LEN`]`..=`[`MAX_KEY_LEN`], or costs out of range or above [`Limits::DEFAULT`]
+/// (checked before any memory is allocated).
+pub fn derive_key(password: &[u8], salt: &[u8], params: Params, len: usize) -> Result<DerivedKey> {
+    derive_key_with_limits(password, salt, params, Limits::DEFAULT, len)
+}
+
+/// [`derive_key`] with explicit cost limits: an opt-in for costs above [`Limits::DEFAULT`], for
+/// example when they come from data written by a trusted source.
+///
+/// # Errors
+/// As [`derive_key`], with `limits` instead of the defaults.
+pub fn derive_key_with_limits(
+    password: &[u8],
+    salt: &[u8],
+    params: Params,
+    limits: Limits,
+    len: usize,
+) -> Result<DerivedKey> {
+    argon2id(password, salt, b"", b"", params, limits, len)
+}
+
+/// Raw Argon2id with RFC 9106's optional secret `K` and associated data `X` (empty in
+/// [`derive_key`]; set only by the RFC 9106 test vector).
+fn argon2id(
+    password: &[u8],
+    salt: &[u8],
+    secret: &[u8],
+    data: &[u8],
+    params: Params,
+    limits: Limits,
+    len: usize,
+) -> Result<DerivedKey> {
+    if salt.len() < MIN_SALT_LEN {
+        return Err(Error::InvalidParams("Argon2 salt shorter than 16 bytes"));
+    }
+    if !(MIN_KEY_LEN..=MAX_KEY_LEN).contains(&len) {
+        return Err(Error::InvalidParams("derived key length out of range"));
+    }
+    if !limits.allows(params) {
+        return Err(Error::InvalidParams("Argon2 cost above the limits"));
+    }
+    let mut builder = argon2::ParamsBuilder::new();
+    builder
+        .m_cost(params.m_cost)
+        .t_cost(params.t_cost)
+        .p_cost(params.p_cost)
+        .output_len(len);
+    if !data.is_empty() {
+        builder.data(argon2::AssociatedData::new(data).map_err(|_| Error::InvalidParams("Argon2 data too long"))?);
+    }
+    let p = builder
+        .build()
+        .map_err(|_| Error::InvalidParams("Argon2 parameters out of range"))?;
+    let argon = if secret.is_empty() {
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, p)
+    } else {
+        Argon2::new_with_secret(secret, Algorithm::Argon2id, Version::V0x13, p)
+            .map_err(|_| Error::InvalidParams("Argon2 secret too long"))?
+    };
+    let mut out = Zeroizing::new(vec![0u8; len]);
+    argon
+        .hash_password_into(password, salt, &mut out)
+        .map_err(|_| Error::InvalidParams("Argon2 key derivation failed"))?;
+    Ok(DerivedKey(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::rng;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// RFC 9106, section 5.3: the Argon2id test vector (it sets a secret and associated data,
+    /// which `derive_key` leaves empty, so it runs through the same internal function).
+    #[test]
+    fn rfc9106_argon2id_vector() {
+        let params = Params {
+            m_cost: 32,
+            t_cost: 3,
+            p_cost: 4,
+        };
+        let tag = argon2id(
+            &[0x01; 32],
+            &[0x02; 16],
+            &[0x03; 8],
+            &[0x04; 12],
+            params,
+            Limits::DEFAULT,
+            32,
+        )
+        .unwrap();
+        assert_eq!(
+            tag.as_bytes(),
+            hex("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
+        );
+    }
+
+    /// Known answers of `derive_key` (no secret, no associated data), cross-checked with an
+    /// independent implementation: OpenSSL's Argon2id through Node's `crypto.argon2Sync`.
+    #[test]
+    fn derive_key_known_answers() {
+        let salt: Vec<u8> = (0u8..16).collect();
+        let fast = derive_key(b"correct horse battery staple", &salt, FAST, 32).unwrap();
+        assert_eq!(fast.as_bytes(), hex(KAT_FAST));
+        let default = derive_key(
+            b"correct horse battery staple",
+            &salt,
+            Params::default(),
+            DEFAULT_KEY_LEN,
+        )
+        .unwrap();
+        assert_eq!(default.as_bytes(), hex(KAT_DEFAULT));
+        let long = derive_key("pässwörd".as_bytes(), &[0xa5; 32], FAST, MAX_KEY_LEN).unwrap();
+        assert_eq!(long.as_bytes(), hex(KAT_LONG));
+    }
+
+    const KAT_FAST: &str = "8b34e4a5888ab048e962c074a314d5454f4f25bd88abe8e3d021388672c1d1a4";
+    const KAT_DEFAULT: &str = "0d1a3c6523c8f06e4e0af9c515aa5b5448cfebd6838f2d52c3d8b6ef8ddc3c2e";
+    const KAT_LONG: &str = concat!(
+        "914828cf539677b4fd45fd184695a148aa8df256471ad940ae873426074e91c8",
+        "80ebdc5db5916dbcdc6f0d365eb21ee54acc19a3e53bc9ecfd60d6e80ff1c88b"
+    );
+
+    #[test]
+    fn derive_key_is_deterministic_and_input_bound() {
+        let mut rng = rng();
+        let salt = generate_salt(&mut rng);
+        let a = derive_key(b"pw", &salt, FAST, 32).unwrap();
+        assert_eq!(a, derive_key(b"pw", &salt, FAST, 32).unwrap());
+        assert_eq!(a.len(), 32);
+        assert!(!a.is_empty());
+        let other_salt = generate_salt(&mut rng);
+        assert_ne!(salt, other_salt);
+        assert_ne!(a, derive_key(b"pw", &other_salt, FAST, 32).unwrap());
+        assert_ne!(a, derive_key(b"pW", &salt, FAST, 32).unwrap());
+        assert_ne!(a, derive_key(b"pw", &salt, Params { t_cost: 2, ..FAST }, 32).unwrap());
+        // The length is an Argon2 input: a shorter key is not a prefix of a longer one.
+        let short = derive_key(b"pw", &salt, FAST, 16).unwrap();
+        assert_ne!(short.as_bytes(), &a.as_bytes()[..16]);
+    }
+
+    #[test]
+    fn derive_key_refuses_bad_inputs_before_any_work() {
+        let salt = [0u8; MIN_SALT_LEN];
+        let invalid = |r: Result<DerivedKey>| matches!(r, Err(Error::InvalidParams(_)));
+        assert!(invalid(derive_key(b"pw", &salt[..MIN_SALT_LEN - 1], FAST, 32)));
+        assert!(invalid(derive_key(b"pw", &[], FAST, 32)));
+        assert!(invalid(derive_key(b"pw", &salt, FAST, MIN_KEY_LEN - 1)));
+        assert!(invalid(derive_key(b"pw", &salt, FAST, MAX_KEY_LEN + 1)));
+        assert!(invalid(derive_key(b"pw", &salt, FAST, 0)));
+        assert!(invalid(derive_key(b"pw", &salt, Params { m_cost: 1, ..FAST }, 32)));
+        assert!(invalid(derive_key(b"pw", &salt, Params { t_cost: 0, ..FAST }, 32)));
+        for (m, t, p) in [
+            (MAX_M_COST + 1, 1, 1),
+            (1024, MAX_T_COST + 1, 1),
+            (1024, 1, MAX_P_COST + 1),
+            (u32::MAX, u32::MAX, u32::MAX),
+        ] {
+            let start = std::time::Instant::now();
+            let params = Params {
+                m_cost: m,
+                t_cost: t,
+                p_cost: p,
+            };
+            assert_eq!(
+                derive_key(b"pw", &salt, params, 32),
+                Err(Error::InvalidParams("Argon2 cost above the limits")),
+                "m={m} t={t} p={p}"
+            );
+            assert!(start.elapsed() < std::time::Duration::from_millis(50));
+        }
+        // Higher costs need the explicit opt-in.
+        let slow = Params {
+            t_cost: MAX_T_COST + 1,
+            ..FAST
+        };
+        let raised = Limits {
+            max_t_cost: MAX_T_COST + 1,
+            ..Limits::DEFAULT
+        };
+        assert!(invalid(derive_key(b"pw", &salt, slow, 32)));
+        derive_key_with_limits(b"pw", &salt, slow, raised, 32).unwrap();
+    }
+
+    #[test]
+    fn derived_key_debug_is_redacted() {
+        fn assert_zod<T: ZeroizeOnDrop>() {}
+        let key = derive_key(b"pw", &[7u8; 16], FAST, 32).unwrap();
+        let dbg = format!("{key:?}");
+        assert_eq!(dbg, "DerivedKey(<redacted>, 32 bytes)");
+        assert_zod::<DerivedKey>();
+    }
 
     const FAST: Params = Params {
         m_cost: 256,
