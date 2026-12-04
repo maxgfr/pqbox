@@ -40,6 +40,99 @@ weakness from it, but no attack has been published. pqbox therefore:
 - keeps X25519/Ed25519 only in the `xwing` compat suite, whose security rests on ML-KEM-768 and
   ML-DSA-65.
 
+## Recent research (2026)
+
+What the published research of 2026 on ML-KEM, ML-DSA and X-Wing means for pqbox. The Classic
+McEliece results are covered with `pqbox-paranoid` below.
+
+### Quantum algorithms for module lattices (November 30, 2026)
+
+On November 30, 2026, Anthropic published four papers, with a Lean 4 formalization, whose lead
+paper ("Galactic quasi-polynomial quantum algorithms for integral and module lattices") gives a
+quantum algorithm for search Module-LWE and Module-SIS over power-of-two cyclotomic rings. What
+the sources below report:
+
+- The algorithm runs in quasi-polynomial time when the module rank is fixed; the Cryptography
+  Incident Review Group (CIRG), as cited by CSA, states its running time as n^(poly(k)·log n) for
+  rank-k module lattices over rings of degree n. Its advantage grows with the ring degree n. ML-KEM and
+  ML-DSA fix n = 256 and raise their security level through the rank k, so at the standardized
+  parameters it is much slower than the attacks already known (CSA).
+- The papers call the algorithms "galactic" and "not practical for the parameter sets of ML-KEM and
+  ML-DSA". Trail of Bits cites an "extremely conservative estimate" of more than 2^1000 operations;
+  CIRG adds that even 2^1000 quantum operations fall far short of the cost for ML-KEM-512 and
+  ML-DSA-44, the smallest parameter sets.
+- Neither source says ML-KEM or ML-DSA is broken. Trail of Bits notes that a new line of attack
+  usually improves quickly, and that cryptographers are studying whether this one can become
+  practical.
+
+What they advise:
+
+- [Trail of Bits](https://blog.trailofbits.com/2026/12/01/answering-your-questions-about-anthropics-lattice-cryptography-results/)
+  (December 1, 2026): no immediate action for systems that use ML-KEM or ML-DSA (rushing to rotate
+  keys is the greater risk); the post-quantum transition still needs to happen; build in
+  cryptographic agility in case standards bodies change their recommendations.
+- [Cloud Security Alliance](https://labs.cloudsecurityalliance.org/research/csa-research-note-lattice-confidence-crypto-agility-20261202/)
+  (December 2, 2026), following CIRG: continue the migration without pause; select the highest
+  security level each application supports (ML-KEM-768 or ML-KEM-1024, ML-DSA-65 or ML-DSA-87);
+  build crypto-agility. It also notes that a classical-plus-lattice hybrid guards against
+  implementation flaws and classical breaks of the lattice half, not against a quantum attack on
+  lattices, since a quantum computer able to run one would also break the elliptic-curve half;
+  for that it recommends hybrids across different post-quantum families.
+
+What this means for pqbox:
+
+- `pqbox-max`, the default, already uses the highest parameter sets, ML-KEM-1024 and ML-DSA-87.
+  Nothing changes in the formats or the defaults.
+- Its P-384 half keeps classical security if ML-KEM or ML-DSA falls to a classical attack or an
+  implementation flaw. It is no fallback against a quantum attack on lattices, because the same
+  quantum computer would break P-384: the "Module lattices" row above holds only for a classical
+  break.
+- `xwing` (ML-KEM-768, ML-DSA-65) stays a compat suite, never the default.
+- pqbox has no cross-family suite to recommend today: `pqbox-paranoid` was meant to be one, but
+  see the Classic McEliece caveat below.
+- Every object carries its suite id, so a new suite (other parameters or algorithms) can be added
+  next to the existing ones without breaking them.
+
+### Implementation attacks on ML-KEM and ML-DSA (2026)
+
+| Paper | What it attacks | pqbox |
+|---|---|---|
+| [ePrint 2026/1682](https://eprint.iacr.org/2026/1682) | wolfSSL's hand-written SIMD decapsulation compared only part of the re-encrypted ciphertext (1,536 of 1,568 bytes on AVX2, about half on NEON); varying the unchecked bytes recovers the ML-KEM-1024 secret key (10^5 to 10^6 queries) | Not affected: see below |
+| [ePrint 2026/2766](https://eprint.iacr.org/2026/2766) | A single fault during ML-KEM key generation, then decapsulation failures on chosen encapsulations, recover the key (shown with an overclock fault on an Arm Cortex-M4) | Out of scope: physical fault injection |
+| [ePrint 2026/2069](https://eprint.iacr.org/2026/2069) | A clock glitch in the Booleanisation step of the ciphertext comparison makes decapsulation accept any ciphertext, which recovers the key (Cortex-M4; pqm4, PQClean and reference code) | Out of scope: physical fault injection |
+| [ePrint 2026/2137](https://eprint.iacr.org/2026/2137) | One power trace of ML-KEM key generation (pqm4 on a Cortex-M4) leaks enough of the secret to recover it | Out of scope: power analysis |
+| [ePrint 2026/1344](https://eprint.iacr.org/2026/1344) | One fault in the challenge sampling of **deterministic** ML-DSA (and HAETAE) recovers the signing key | Physical fault injection, out of scope; pqbox signs in hedged mode, not deterministic |
+
+- **Full ciphertext comparison** (2026/1682). `pqbox-max` and `pqbox-paranoid` decapsulate
+  ML-KEM-1024 with `libcrux-ml-kem`'s portable code, whatever features the build enables (no SIMD
+  code is compiled). Its decapsulation compares every byte of the received and re-encrypted
+  ciphertexts in one constant-time loop (`compare` in `constant_time_ops.rs`, whose F*
+  postcondition is equality of the whole slices), then picks the real or the implicit-rejection
+  secret. The `xwing` suite uses RustCrypto's `ml-kem`, which compares the whole ciphertext with
+  `ct_eq` and selects with `ct_select` (`decapsulation_key.rs`). A unit test
+  (`kem::tests::mlkem_ciphertext_tail_is_checked`) flips bits in the last 32 bytes of the ML-KEM
+  ciphertext of every suite and requires an unrelated secret; the Wycheproof ML-KEM decapsulation
+  vectors run through both implementations.
+- **Hedged ML-DSA signing** (2026/1344). Every ML-DSA signature draws a fresh 32-byte `rnd` from the
+  RNG it is given (`sign_randomized`, FIPS 204's hedged variant); the CLI and the Python and
+  JavaScript bindings always pass the operating system's RNG. The paper's attack is stated for
+  deterministic ML-DSA. A Rust caller who passes a deterministic RNG gets deterministic signatures.
+- **Fault injection and power analysis** (2026/2766, 2026/2069, 2026/2137, 2026/1344) need an
+  attacker who can glitch the device or measure its power while it runs. pqbox targets
+  general-purpose computers and WebAssembly, not microcontrollers. pqbox implements no
+  countermeasure against these attacks and relies on none from the crates it uses (see
+  [What is not protected](#what-is-not-protected), side channels). Run pqbox where an attacker cannot reach the hardware, or use a hardened implementation (a
+  secure element or an HSM) instead.
+
+### X-Wing is still a draft
+
+X-Wing, the KEM of the `xwing` compat suite, is specified by an Internet-Draft
+([draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/),
+September 23, 2026, submitted to the Independent Submission stream), not an RFC. pqbox uses the
+`x-wing` crate 0.1.1, which states that it implements draft -06, and checks it against the test
+vectors the crate ships. Until X-Wing is an RFC, `xwing` objects interoperate with tools that
+implement the same construction, not with a standard.
+
 ## Sizes and timings by suite
 
 Sizes are serialized objects, header included. Timings are criterion medians from
@@ -62,8 +155,8 @@ McEliece retries until it finds a usable key. In WebAssembly under Node 24, the 
 generation took 6.5 to 11.6 s. Symmetric primitives on 64 KiB:
 XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, BLAKE3 26 µs.
 
-`pqbox-paranoid` is **experimental**: its SLH-DSA half comes from `slh-dsa` 0.2.0-rc.5, a release
-candidate. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
+`pqbox-paranoid` is **experimental**: its SLH-DSA half comes from `slh-dsa` 0.2.0, a pre-1.0 crate
+that has not been audited. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
 Python wheels and the npm package include it.
 
 `pqbox-paranoid` is also **not recommended for new keys**. BSI's
@@ -140,7 +233,7 @@ For everything else, use `pqbox-max`.
   - `libcrux-ml-kem` (Cryspen), whose formal verification covers panic freedom and functional
     correctness of most of its code but not constant time or its `ind_cpa` and sampling modules
     ([docs/BACKENDS.md](docs/BACKENDS.md));
-  - `slh-dsa`, which is a release candidate;
+  - `slh-dsa` (RustCrypto);
   - `classic-mceliece-rust`, a community crate.
 
   pqbox has not been audited either. A bug in any of them can void the guarantees above. Hybrids
@@ -164,7 +257,10 @@ For everything else, use `pqbox-max`.
     verified for this build.
   - Classic McEliece key generation and SLH-DSA signing are slow and their timing has not been
     analyzed.
-  - Nothing is guaranteed about cache, power or electromagnetic leakage.
+  - Nothing is guaranteed about cache, power or electromagnetic leakage, or against fault
+    injection (clock or voltage glitches, overclocking, lasers): an attacker with physical access
+    to the device can recover keys this way (see
+    [Implementation attacks on ML-KEM and ML-DSA](#implementation-attacks-on-ml-kem-and-ml-dsa-2026)).
 - **JavaScript and WebAssembly.**
   - Secrets cross into JavaScript as `Uint8Array`s, and JavaScript memory cannot be reliably
     wiped: the garbage collector may copy buffers and keep them until reclaimed.

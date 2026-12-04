@@ -13,8 +13,8 @@
 //! classical half is a 256-bit curve, so its security rests on ML-KEM-768 and ML-DSA-65 alone.
 //!
 //! `pqbox-paranoid` is compiled only with the `paranoid` cargo feature (off by default). Its
-//! SLH-DSA implementation (`slh-dsa` 0.2.0-rc.5) is a release candidate: treat the suite as
-//! experimental.
+//! SLH-DSA implementation (`slh-dsa` 0.2.0) is a pre-1.0 crate that has not been audited: treat
+//! the suite as experimental.
 //!
 //! `pqbox-paranoid` is also **not recommended for new keys**. BSI's "Notes on recent developments
 //! concerning Classic McEliece" (1 October 2026) say Classic McEliece should no longer be used in
@@ -61,7 +61,7 @@ pub enum Suite {
     /// `0x03`: adds Classic McEliece 8192128 to the KEM and SLH-DSA-SHAKE-256s to the signatures,
     /// so that security was meant to survive a break of lattice cryptography as well as of
     /// elliptic curves. Keys and signatures are large (a 1.3 MB public key, 34 KB signatures).
-    /// Requires the `paranoid` cargo feature; experimental while `slh-dsa` is a release candidate.
+    /// Requires the `paranoid` cargo feature; experimental (`slh-dsa` is a pre-1.0, unaudited crate).
     ///
     /// Not recommended for new keys: BSI advises against Classic McEliece for new developments
     /// (1 October 2026). Existing objects stay readable and usable, and the KEM still holds while

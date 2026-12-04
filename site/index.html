@@ -164,8 +164,23 @@
         (HQC or FrodoKEM, which needs a new suite id) is pending; until then, use
         <code>pqbox-max</code>.</li>
       <li><strong><code>pqbox-paranoid</code> is also experimental</strong>: its SLH-DSA half comes from
-        <code>slh-dsa</code> 0.2.0-rc.5, a release candidate. The Rust crates build it only with the
+        <code>slh-dsa</code> 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates build it only with the
         <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
+      <li><strong>Lattice research in 2026.</strong> The quantum algorithms for module lattices
+        published by Anthropic on November 30, 2026 are not practical against ML-KEM or ML-DSA;
+        <a href="https://blog.trailofbits.com/2026/12/01/answering-your-questions-about-anthropics-lattice-cryptography-results/">Trail
+        of Bits</a> and the
+        <a href="https://labs.cloudsecurityalliance.org/research/csa-research-note-lattice-confidence-crypto-agility-20261202/">Cloud
+        Security Alliance</a> advise continuing the migration, and the CSA advises the highest
+        parameter set each application supports, which <code>pqbox-max</code> already uses
+        (ML-KEM-1024, ML-DSA-87). The P-384 half guards against a classical break or a flawed
+        implementation, not against a quantum attack on lattices. pqbox's ML-KEM decapsulation
+        compares the whole ciphertext (the wolfSSL bug of
+        <a href="https://eprint.iacr.org/2026/1682">ePrint 2026/1682</a>), ML-DSA signing is
+        hedged, and fault or power attacks on a device the attacker can touch are out of scope.
+        X-Wing is still an Internet-Draft. Details in the
+        <a href="https://github.com/maxgfr/pqbox/blob/main/THREAT_MODEL.md#recent-research-2026">threat
+        model</a>.</li>
       <li><strong>Combiners.</strong> The <code>pqbox-max</code> and <code>pqbox-paranoid</code> KEM
         combiners are modeled on X-Wing but are pqbox's own, not IETF-standardized, with no
         published security proof. Composite signatures follow the IETF composite ML-DSA draft
@@ -409,7 +424,7 @@ pqbox selftest                                   <span class="c"># offline; exit
       the hybrid combiners, the composite signature framing and the wire format.</p>
     <div class="note" role="note">
       <p><strong>Not independently audited.</strong> The post-quantum crates (<code>ml-kem</code>,
-        <code>ml-dsa</code>, <code>x-wing</code>, <code>slh-dsa</code>, a release candidate) come
+        <code>ml-dsa</code>, <code>x-wing</code>, <code>slh-dsa</code>) come
         from RustCrypto, which has not had them audited; <code>libcrux-ml-kem</code> is partly
         formally verified (not for constant time) but has no public audit; and
         <code>classic-mceliece-rust</code> is a community crate. pqbox itself has not been
@@ -527,7 +542,7 @@ pqbox selftest                                   <span class="c"># offline; exit
           <li>Bugs in unaudited implementations, pqbox's included</li>
           <li>The <code>pqbox-max</code> and <code>pqbox-paranoid</code> combiners have no published proof</li>
           <li>Sealed boxes do not authenticate the sender</li>
-          <li>Side channels beyond the underlying crates' claims; constant time is not guaranteed in JavaScript or WebAssembly</li>
+          <li>Side channels beyond the underlying crates' claims, power analysis and fault injection on a device the attacker can touch; constant time is not guaranteed in JavaScript or WebAssembly</li>
           <li>JavaScript and Python memory cannot be wiped</li>
           <li>A broken system RNG; key management; metadata such as sizes</li>
         </ul>

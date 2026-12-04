@@ -54,7 +54,7 @@ default = ["suite-max", "suite-xwing", "password"]
 suite-max = ["dep:libcrux-ml-kem", "dep:ml-dsa", "dep:p384"]
 # The xwing compat suite: X-Wing (ML-KEM-768 + X25519), ML-DSA-65 + Ed25519.
 suite-xwing = ["dep:x-wing", "dep:x25519-dalek", "dep:ml-dsa", "dep:ed25519-dalek"]
-# The pqbox-paranoid suite: Classic McEliece 8192128 and SLH-DSA-SHAKE-256s (a release candidate,
+# The pqbox-paranoid suite: Classic McEliece 8192128 and SLH-DSA-SHAKE-256s (`slh-dsa`, pre-1.0;
 # experimental) on top of pqbox-max's components, so it implies `suite-max`. Off by default;
 # parsers and openers also refuse paranoid objects unless a SuitePolicy allows them.
 paranoid = ["suite-max", "dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]

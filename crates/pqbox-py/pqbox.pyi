@@ -7,8 +7,8 @@ boxes start with the ``PQB`` header (magic, format version, object type, suite i
 Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
 ``pqbox-max`` objects only, unless other suites are named in their keyword-only
 ``allow_suites`` argument. Anything else raises ``PqboxError`` with code ``"SuiteNotAllowed"``.
-``xwing`` is for compatibility; ``pqbox-paranoid`` relies on SLH-DSA from a release-candidate
-crate (``slh-dsa`` 0.2.0-rc.5) and is experimental.
+``xwing`` is for compatibility; ``pqbox-paranoid`` relies on SLH-DSA from a pre-1.0, unaudited
+crate (``slh-dsa`` 0.2.0) and is experimental.
 """
 
 from typing import Final, Literal, Optional, Sequence, Tuple, Union

@@ -884,6 +884,31 @@ mod tests {
         }
     }
 
+    /// ML-KEM decapsulation must compare the whole re-encrypted ciphertext before it returns the
+    /// real shared secret. An implementation that skips the last bytes (wolfSSL's SIMD code, ePrint
+    /// 2026/1682) returns the real secret for a ciphertext whose unchecked tail was changed, which
+    /// leaks the secret key. A change anywhere in the ML-KEM ciphertext must give an unrelated
+    /// secret (implicit rejection).
+    #[test]
+    fn mlkem_ciphertext_tail_is_checked() {
+        let mut rng = rng();
+        for suite in suites() {
+            // The ML-KEM ciphertext comes first in every suite: ML-KEM-768 in X-Wing, ML-KEM-1024
+            // in the others.
+            let mlkem_ct_len = if suite.id() == 0x01 { 1088 } else { MLKEM1024_CT_LEN };
+            let sk = SecretKey::generate(suite, &mut rng).unwrap();
+            let (ct, ss) = sk.public_key().encapsulate(&mut rng).unwrap();
+            for i in [mlkem_ct_len - 32, mlkem_ct_len - 2, mlkem_ct_len - 1] {
+                for bit in [0x01u8, 0x80] {
+                    let mut raw = ct.as_raw().to_vec();
+                    raw[i] ^= bit;
+                    let tampered = Ciphertext::from_raw(suite, &raw).unwrap();
+                    assert_ne!(sk.decapsulate(&tampered).unwrap(), ss, "{suite}: flip {bit:#x} at {i}");
+                }
+            }
+        }
+    }
+
     #[cfg(all(feature = "suite-max", feature = "suite-xwing"))]
     #[test]
     fn cross_suite_is_rejected() {
