@@ -48,7 +48,8 @@ cargo feature, off by default (`cargo add pqbox --features paranoid`,
 `cargo install --locked pqbox-cli --features paranoid`); without it, paranoid objects are refused with
 `SuiteNotEnabled`. The Python wheels and the npm package include it: it adds about 66 KB to a
 wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the WebAssembly module (801 KB to 868 KB
-before wasm-bindgen).
+before wasm-bindgen). The other suites and Argon2id have cargo features too, on by default: see
+[Choosing features](#choosing-features).
 
 #### Classic McEliece: not recommended for new keys
 
@@ -153,10 +154,10 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 ## Install
 
 ```sh
-cargo add pqbox                   # Rust library (add `--features paranoid` for pqbox-paranoid)
-cargo install --locked pqbox-cli  # `pqbox` command (same feature)
-pip install pqbox                 # Python ≥ 3.10
-npm install pqbox                 # Node ≥ 20, browsers
+cargo add pqbox                   # Rust library: every suite but pqbox-paranoid (see Choosing features)
+cargo install --locked pqbox-cli  # `pqbox` command (add `--features paranoid` for pqbox-paranoid)
+pip install pqbox                 # Python ≥ 3.10, every suite
+npm install pqbox                 # Node ≥ 20, browsers, every suite
 ```
 
 **Build options.** The CLI binaries, the wheels and the npm package are built with the
@@ -183,6 +184,52 @@ has a signed build provenance attestation. Check a download with the GitHub CLI 
 ```sh
 gh attestation verify pqbox-aarch64-apple-darwin -R maxgfr/pqbox
 ```
+
+### Choosing features
+
+The `pqbox` crate compiles each suite, and Argon2id, behind a cargo feature, so an application
+builds and audits only the crates it uses. The default is everything except `pqbox-paranoid`,
+which is what every release before 1.2 compiled: `pqbox = "1.2"` behaves as before.
+
+| Feature | Default | Adds | Crates it brings in |
+|---|---|---|---|
+| `suite-max` | yes | `pqbox-max` sealed boxes, KEM and signatures | `libcrux-ml-kem`, `ml-dsa`, `p384` |
+| `suite-xwing` | yes | `xwing` (compat) sealed boxes, KEM and signatures | `x-wing` (`ml-kem`), `ml-dsa`, `x25519-dalek`, `ed25519-dalek` |
+| `password` | yes | `password`: Argon2id hashing and key derivation | `argon2` |
+| `paranoid` | no | `pqbox-paranoid`; implies `suite-max` | `classic-mceliece-rust`, `slh-dsa` |
+
+Always compiled, whatever the features: `aead` (XChaCha20-Poly1305, AES-256-GCM), `kdf`
+(HKDF-SHA-256, HMAC-SHA-256), `hash` (SHA-256, SHA3-256, BLAKE3), `format`, `ct_eq` and `Error`.
+The suite modules (`kem`, `seal`, `sign`, `suite`, `hazmat`) need `suite-max` or `suite-xwing`.
+
+Turn the default off and list what the application uses:
+
+```toml
+[dependencies]
+# Password-protected files: Argon2id + XChaCha20-Poly1305 + SHA-256, no post-quantum crate.
+pqbox = { version = "1.2", default-features = false, features = ["password"] }
+
+# Sealed boxes and signatures in pqbox-max, plus Argon2id, without the xwing suite.
+pqbox = { version = "1.2", default-features = false, features = ["suite-max", "password"] }
+```
+
+Measured with `cargo tree -e normal` (pqbox itself included): 44 crates with no feature, 49 with
+`password`, 71 with `suite-max`, 57 with `suite-xwing`, 83 with the default and 99 with
+`paranoid` on top. CI checks that the `password`-only tree has no post-quantum crate, no curve and
+no libcrux (so none of its build tooling, such as `proc-macro-error2`). It also runs clippy on
+every combination of features, natively and for `wasm32-unknown-unknown`, and the tests with no
+feature, each feature alone, the default and all features.
+
+Features change what is compiled, never the bytes: a build reads and writes exactly the objects
+of a full build for the suites it has. An object of a suite that is compiled out keeps its suite
+id and is refused with `SuiteNotEnabled` (``suite xwing is not enabled in this build (cargo
+feature `suite-xwing`)``), whatever the `SuitePolicy`; it is never read as another suite. Without
+`suite-max`, `SuitePolicy::DEFAULT` accepts no suite at all (`xwing` still has to be allowed
+explicitly), and `Suite` has no `Default`.
+
+The CLI, the Python wheels and the npm package are full distributions and keep every default
+feature. The wheels and the npm package also include `pqbox-paranoid`; the CLI includes it when
+built with `--features paranoid`.
 
 ## Examples
 
@@ -346,6 +393,7 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
 - Property tests (proptest), cargo-fuzz targets for every parser plus round trips, and criterion benches.
 - Instruction-count benchmarks ([gungraun](https://github.com/gungraun/gungraun), under Callgrind) of `pqbox-max` and the AEADs: every pull request is measured against its base branch, and CI fails if any benchmark runs more than 10% more instructions.
 - A cross-language interop matrix ([`scripts/interop.sh`](scripts/interop.sh)): keys from Rust, Python and JavaScript seal and sign for each other, in every suite.
+- A cargo feature matrix ([cargo-hack](https://github.com/taiki-e/cargo-hack)): clippy on every combination of the crate's features, natively and for WebAssembly, and the tests with each feature alone; objects of a suite that is compiled out must be refused with `SuiteNotEnabled`.
 
 ## Security notes
 

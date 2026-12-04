@@ -417,13 +417,30 @@ refresh token), that storage still uses pqbox AEAD as above.
 
 ## Dependency policy
 
-Depend on pqbox 1.x, at least 1.1 (the first version with `derive_key`):
+Depend on pqbox 1.x, at least 1.1 (the first version with `derive_key`), and at least 1.2 in
+Rust (the first version with cargo features):
 
 | Ecosystem | Requirement |
 |---|---|
-| Cargo | `pqbox = "1.1"` (any 1.x from 1.1) |
+| Cargo | `pqbox = { version = "1.2", default-features = false, features = [...] }` (any 1.x from 1.2) |
 | npm | `"pqbox": "^1.1.0"` |
 | PyPI | `pqbox>=1.1,<2` |
+
+- Rust: enable only the features the app uses (README, [Choosing features](../README.md#choosing-features)).
+  The default compiles `suite-max`, `suite-xwing` and `password`, so turn it off and list what
+  the app calls; a build without a suite refuses that suite's objects with `SuiteNotEnabled`.
+  `paranoid` only for apps that must read existing `pqbox-paranoid` objects.
+
+  | The app uses | Cargo features (`default-features = false`) |
+  |---|---|
+  | AEAD, hashes, HKDF/HMAC only | none (`features = []`) |
+  | Password-protected data or verifiers | `["password"]` |
+  | Sealed boxes or signatures | `["suite-max"]`, plus `"password"` if it also uses Argon2id |
+  | Interop with X-Wing tooling | add `"suite-xwing"` |
+
+  ```toml
+  pqbox = { version = "1.2", default-features = false, features = ["suite-max", "password"] }
+  ```
 
 - Commit the lockfile (`Cargo.lock`, `package-lock.json`, `uv.lock` / pinned requirements).
 - Do not add another cryptography library for something pqbox covers.
@@ -461,6 +478,8 @@ Apply it to each app. Every "no" is either fixed or listed as a documented excep
 
 **Suites and policy**
 
+- [ ] Rust: `default-features = false`, with only the features the app uses (no `suite-xwing` or
+      `paranoid` without a documented reason).
 - [ ] Keys are generated with the default suite (`pqbox-max`).
 - [ ] No `allow_suites`, `allowSuites`, `--allow-suite` or widened `SuitePolicy`, except a
       documented exception.
@@ -508,5 +527,6 @@ Apply it to each app. Every "no" is either fixed or listed as a documented excep
 
 **Dependencies**
 
-- [ ] pqbox is required as `1.1`/`^1.1.0`/`>=1.1,<2`, with a committed lockfile.
+- [ ] pqbox is required as `1.2` (Cargo, with `default-features = false`)/`^1.1.0`/`>=1.1,<2`,
+      with a committed lockfile.
 - [ ] Dependabot runs daily with a three-day cooldown.

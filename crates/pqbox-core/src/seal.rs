@@ -109,13 +109,14 @@ mod tests {
                 let sealed = seal(sk.public_key(), &msg, &mut rng).unwrap();
                 assert_eq!(sealed.len(), msg.len() + overhead(suite));
                 assert_eq!(*open_with_policy(&sk, &sealed, SuitePolicy::ALL).unwrap(), msg);
-                if suite != Suite::Max {
+                if suite.id() != 0x02 {
                     assert_eq!(open(&sk, &sealed), Err(Error::SuiteNotAllowed(suite.name())));
                 }
             }
         }
     }
 
+    #[cfg(all(feature = "suite-max", feature = "suite-xwing"))]
     #[test]
     fn wrong_key_and_wrong_suite_fail() {
         let mut rng = rng();

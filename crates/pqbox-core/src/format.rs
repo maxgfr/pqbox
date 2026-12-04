@@ -159,6 +159,7 @@ pub fn expect(data: &[u8], kind: Kind) -> Result<(Header, &[u8])> {
 }
 
 /// `header || parts...` in the current version.
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub(crate) fn encode(kind: Kind, suite: u8, parts: &[&[u8]]) -> Vec<u8> {
     let len = HEADER_LEN + parts.iter().map(|p| p.len()).sum::<usize>();
     let mut out = Vec::with_capacity(len);
@@ -175,6 +176,7 @@ pub(crate) fn take<'a>(data: &'a [u8], n: usize, what: &'static str) -> Result<(
 }
 
 /// Splits `data` into consecutive fields of the given lengths, requiring an exact fit.
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub(crate) fn fields<'a, const N: usize>(
     data: &'a [u8],
     lens: [usize; N],
@@ -198,6 +200,7 @@ pub(crate) fn fields<'a, const N: usize>(
 mod tests {
     use super::*;
 
+    #[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
     #[test]
     fn header_round_trip() {
         let bytes = encode(Kind::Signature, 2, &[b"body"]);
@@ -222,6 +225,7 @@ mod tests {
         ));
     }
 
+    #[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
     #[test]
     fn fields_require_exact_fit() {
         assert_eq!(fields(b"abcdef", [2, 4], "x").unwrap(), [&b"ab"[..], &b"cdef"[..]]);

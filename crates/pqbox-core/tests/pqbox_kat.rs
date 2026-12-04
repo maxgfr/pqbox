@@ -5,6 +5,9 @@
 //! the frozen secret keys, decapsulates, opens and verifies, and replays the deterministic RNG to
 //! re-encapsulate, re-seal and re-sign byte for byte. The second checks that key generation from
 //! the same RNG still gives the frozen keys.
+//!
+//! Runs with any suite feature, and checks the suites compiled in.
+#![cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 
 mod common;
 

@@ -19,9 +19,10 @@ pub enum Error {
     /// The suite id is unknown.
     #[error("unknown pqbox suite 0x{0:02x}")]
     UnknownSuite(u8),
-    /// The suite exists but is not compiled into this build (`pqbox-paranoid` needs the
-    /// `paranoid` cargo feature).
-    #[error("suite {0} is not enabled in this build (cargo feature `paranoid`)")]
+    /// The suite exists but is not compiled into this build: `xwing` needs the `suite-xwing`
+    /// cargo feature, `pqbox-max` the `suite-max` feature and `pqbox-paranoid` the `paranoid`
+    /// feature.
+    #[error("suite {0} is not enabled in this build (cargo feature `{feature}`)", feature = suite_feature(.0))]
     SuiteNotEnabled(&'static str),
     /// The suite is valid but the [`crate::SuitePolicy`] in effect does not allow it. By default
     /// only `pqbox-max` is accepted; `xwing` and `pqbox-paranoid` must be allowed explicitly.
@@ -68,6 +69,15 @@ pub enum Error {
     PasswordMismatch,
 }
 
+/// The cargo feature that compiles the suite named `suite`.
+fn suite_feature(suite: &str) -> &'static str {
+    match suite {
+        "xwing" => "suite-xwing",
+        "pqbox-max" => "suite-max",
+        _ => "paranoid",
+    }
+}
+
 impl Error {
     /// A stable, machine-readable name for the error (used by the language bindings).
     #[must_use]
@@ -88,6 +98,25 @@ impl Error {
             Self::InvalidParams(_) => "InvalidParams",
             Self::InvalidPasswordHash => "InvalidPasswordHash",
             Self::PasswordMismatch => "PasswordMismatch",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suite_not_enabled_names_the_feature() {
+        for (suite, feature) in [
+            ("xwing", "suite-xwing"),
+            ("pqbox-max", "suite-max"),
+            ("pqbox-paranoid", "paranoid"),
+        ] {
+            assert_eq!(
+                Error::SuiteNotEnabled(suite).to_string(),
+                format!("suite {suite} is not enabled in this build (cargo feature `{feature}`)")
+            );
         }
     }
 }

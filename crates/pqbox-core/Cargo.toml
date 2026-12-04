@@ -17,13 +17,14 @@ name = "pqbox"
 path = "src/lib.rs"
 
 [dependencies]
-x-wing = { version = "=0.1.1", features = ["zeroize"] }
+# Optional: the `xwing` suite (feature `suite-xwing`).
+x-wing = { version = "=0.1.1", features = ["zeroize"], optional = true }
 # ML-KEM-1024 (pqbox-max, pqbox-paranoid): Cryspen's formally verified libcrux, portable code only
 # (no `simd128`/`simd256`), which also builds for wasm32-unknown-unknown. X-Wing keeps RustCrypto's
-# `ml-kem`, which the `x-wing` crate is built on.
-libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem1024"] }
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
-ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"] }
+# `ml-kem`, which the `x-wing` crate is built on. Optional (feature `suite-max`).
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem1024"], optional = true }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"], optional = true }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["alloc", "aes", "zeroize"] }
 hkdf = "=0.13.0"
@@ -31,23 +32,34 @@ hmac = "=0.13.0"
 sha2 = { version = "=0.11.3", default-features = false }
 sha3 = { version = "=0.12.0", default-features = false }
 blake3 = { version = "=1.8.9", default-features = false }
-argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize", "password-hash"] }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize", "password-hash"], optional = true }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", features = ["derive"] }
 rand_core = "=0.10.1"
 thiserror = "2.0.21"
 slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }
-x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"] }
+x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"], optional = true }
 classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"], optional = true }
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"], optional = true }
 rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
 
+# Each suite, and Argon2id, is a feature, so an application compiles only what it uses (README,
+# "Choosing features"). AEAD, HKDF, HMAC, SHA-256, SHA3-256, BLAKE3, `ct_eq` and the wire format
+# header are always compiled. The default is everything but `paranoid`, which is what every
+# release before 1.2 compiled. Objects of a suite that is compiled out are refused with
+# `Error::SuiteNotEnabled`.
 [features]
-default = []
+default = ["suite-max", "suite-xwing", "password"]
+# The pqbox-max suite: ML-KEM-1024 (libcrux) + ECDH P-384, ML-DSA-87 + ECDSA P-384.
+suite-max = ["dep:libcrux-ml-kem", "dep:ml-dsa", "dep:p384"]
+# The xwing compat suite: X-Wing (ML-KEM-768 + X25519), ML-DSA-65 + Ed25519.
+suite-xwing = ["dep:x-wing", "dep:x25519-dalek", "dep:ml-dsa", "dep:ed25519-dalek"]
 # The pqbox-paranoid suite: Classic McEliece 8192128 and SLH-DSA-SHAKE-256s (a release candidate,
-# experimental). Off by default, so the default build carries neither crate; parsers and openers
-# also refuse paranoid objects unless a SuitePolicy allows them.
-paranoid = ["dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]
+# experimental) on top of pqbox-max's components, so it implies `suite-max`. Off by default;
+# parsers and openers also refuse paranoid objects unless a SuitePolicy allows them.
+paranoid = ["suite-max", "dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]
+# Argon2id password hashing and key derivation (`pqbox::password`).
+password = ["dep:argon2"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -63,16 +75,38 @@ proptest = "1.12.0"
 criterion = { version = "0.8.2", default-features = false }
 gungraun = "0.20.1"
 
+# The known-answer, Wycheproof, negative and property tests, the example and the benchmarks
+# cover several suites at once and need them all. `tests/features.rs` runs with any set of
+# features, and `tests/pqbox_kat.rs` with any suite (it checks the frozen answers of the suites
+# compiled in).
+[[test]]
+name = "kat"
+required-features = ["suite-max", "suite-xwing", "password"]
+
+[[test]]
+name = "wycheproof"
+required-features = ["suite-max", "suite-xwing"]
+
+[[test]]
+name = "negative"
+required-features = ["suite-max", "suite-xwing"]
+
+[[test]]
+name = "proptests"
+required-features = ["suite-max", "suite-xwing"]
+
 [[example]]
 name = "gen-kat"
-required-features = ["paranoid"]
+required-features = ["paranoid", "suite-xwing"]
 
 [[bench]]
 name = "primitives"
 harness = false
+required-features = ["suite-max", "suite-xwing"]
 
 # Instruction counts under Callgrind (Linux and Valgrind only), compared against the base branch
 # on every pull request.
 [[bench]]
 name = "instructions"
 harness = false
+required-features = ["suite-max"]

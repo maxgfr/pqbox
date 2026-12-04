@@ -67,6 +67,46 @@ jobs:
             grep -q '^curve25519-dalek ' <<<"$out"
           done
 
+  features:
+    name: Rust feature matrix (pqbox)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-hack@0.6.47
+      # Every combination of pqbox's features (suite-max, suite-xwing, paranoid, password, none):
+      # pedantic clippy on every target natively, and on the library for WebAssembly.
+      - run: cargo hack clippy -p pqbox --feature-powerset --all-targets --locked -- -D warnings -W clippy::pedantic
+      - run: cargo hack clippy -p pqbox --feature-powerset --target wasm32-unknown-unknown --locked -- -D warnings -W clippy::pedantic
+      # Tests with no default features, each feature alone, the default and all features. Tests
+      # that need several suites declare required-features; tests/features.rs runs everywhere
+      # and checks that the objects of a suite compiled out are refused with SuiteNotEnabled.
+      - run: cargo hack test -p pqbox --each-feature --locked
+      - name: Dependency trees per feature set
+        run: |
+          # A consumer that enables only some features does not get the others' crates. The
+          # password-only tree (Argon2id, AEAD, hashes) has no post-quantum crate, no curve and no
+          # libcrux, so none of libcrux's dependencies (such as proc-macro-error2) either.
+          check() {
+            out=$(cargo tree --locked -p pqbox -e normal,build --target all --prefix none --no-default-features --features "$1" | sed 's/ (\*)//' | sort -u)
+            printf '%s: %s crates\n' "${1:-no features}" "$(wc -l <<<"$out")"
+            if grep -E "^($2) " <<<"$out"; then
+              echo "::error::--no-default-features --features '$1' pulls in the crates above"
+              exit 1
+            fi
+          }
+          pq='libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|ml-kem|ml-dsa|x-wing|slh-dsa|classic-mceliece-rust'
+          curves='p384|primeorder|elliptic-curve|x25519-dalek|ed25519-dalek|curve25519-dalek'
+          check "" "$pq|$curves|argon2"
+          check password "$pq|$curves"
+          check suite-max "x-wing|ml-kem|x25519-dalek|ed25519-dalek|curve25519-dalek|slh-dsa|classic-mceliece-rust|argon2"
+          check suite-xwing "libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|p384|slh-dsa|classic-mceliece-rust|argon2"
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest

@@ -41,9 +41,12 @@
 //! | `pqbox-max` | ML-DSA-87 pk (2592) ‖ P-384 point (97) | ξ (32) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ ECDSA r‖s (96) |
 //! | `pqbox-paranoid` | ML-DSA-87 pk (2592) ‖ SLH-DSA pk (64) ‖ P-384 point (97) | ξ (32) ‖ SLH-DSA sk (128) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ SLH-DSA sig (29792) ‖ ECDSA r‖s (96) |
 
-use ml_dsa::{
-    EncodedVerifyingKey, MlDsa65, MlDsa87, MlDsaParams, SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey,
-};
+#[cfg(feature = "suite-xwing")]
+use ml_dsa::MlDsa65;
+#[cfg(feature = "suite-max")]
+use ml_dsa::MlDsa87;
+use ml_dsa::{EncodedVerifyingKey, MlDsaParams, SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey};
+#[cfg(feature = "suite-max")]
 use p384::ecdsa::signature::{Signer as _, Verifier as _};
 use sha2::Sha512;
 use sha3::{Digest, Sha3_256};
@@ -59,9 +62,13 @@ pub const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
 /// Application context label; the signer's fingerprint follows it in `ctx`.
 pub const CONTEXT: &[u8] = b"pqbox/v1/sig";
 
+#[cfg(feature = "suite-xwing")]
 const MLDSA65_PK: usize = 1952;
+#[cfg(feature = "suite-xwing")]
 const MLDSA65_SIG: usize = 3309;
+#[cfg(feature = "suite-max")]
 const MLDSA87_PK: usize = 2592;
+#[cfg(feature = "suite-max")]
 const MLDSA87_SIG: usize = 4627;
 const MLDSA_SEED: usize = 32;
 #[cfg(feature = "paranoid")]
@@ -70,18 +77,26 @@ const SLH_PK: usize = 64;
 const SLH_SK: usize = 128;
 #[cfg(feature = "paranoid")]
 const SLH_SIG: usize = 29792;
+#[cfg(feature = "suite-xwing")]
 const ED_PK: usize = 32;
+#[cfg(feature = "suite-xwing")]
 const ED_SK: usize = 32;
+#[cfg(feature = "suite-xwing")]
 const ED_SIG: usize = 64;
+#[cfg(feature = "suite-max")]
 const P384_PK: usize = 97;
+#[cfg(feature = "suite-max")]
 const P384_SK: usize = 48;
+#[cfg(feature = "suite-max")]
 const P384_SIG: usize = 96;
 
 /// The composite label of a suite.
 #[must_use]
 pub fn label(suite: Suite) -> &'static [u8] {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => b"COMPSIG-MLDSA65-Ed25519-SHA512",
+        #[cfg(feature = "suite-max")]
         Suite::Max => b"COMPSIG-MLDSA87-ECDSA-P384-SHA512",
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => b"pqbox/v1/COMPSIG-MLDSA87-SLHDSA-SHAKE256s-ECDSA-P384-SHA512",
@@ -91,7 +106,9 @@ pub fn label(suite: Suite) -> &'static [u8] {
 /// Field lengths `[ml-dsa, slh-dsa, classical]` of a public key.
 fn pk_lens(suite: Suite) -> [usize; 3] {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => [MLDSA65_PK, 0, ED_PK],
+        #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA87_PK, 0, P384_PK],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_PK, SLH_PK, P384_PK],
@@ -100,7 +117,9 @@ fn pk_lens(suite: Suite) -> [usize; 3] {
 
 fn sk_lens(suite: Suite) -> [usize; 3] {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => [MLDSA_SEED, 0, ED_SK],
+        #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA_SEED, 0, P384_SK],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA_SEED, SLH_SK, P384_SK],
@@ -109,7 +128,9 @@ fn sk_lens(suite: Suite) -> [usize; 3] {
 
 fn sig_lens(suite: Suite) -> [usize; 3] {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => [MLDSA65_SIG, 0, ED_SIG],
+        #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA87_SIG, 0, P384_SIG],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_SIG, SLH_SIG, P384_SIG],
@@ -136,13 +157,17 @@ pub fn signature_len(suite: Suite) -> usize {
 
 #[derive(Clone)]
 enum MlVk {
+    #[cfg(feature = "suite-xwing")]
     L65(Box<MlVerifyingKey<MlDsa65>>),
+    #[cfg(feature = "suite-max")]
     L87(Box<MlVerifyingKey<MlDsa87>>),
 }
 
 #[derive(Clone)]
 enum TradVk {
+    #[cfg(feature = "suite-xwing")]
     Ed25519([u8; ED_PK]),
+    #[cfg(feature = "suite-max")]
     P384(p384::ecdsa::VerifyingKey),
 }
 
@@ -175,11 +200,36 @@ impl core::fmt::Debug for PublicKey {
     }
 }
 
+#[cfg(feature = "suite-max")]
 pub(crate) fn p384_vk(raw: &[u8]) -> Result<p384::ecdsa::VerifyingKey> {
     if raw.len() != P384_PK || raw.first() != Some(&0x04) {
         return Err(Error::InvalidKey);
     }
     p384::ecdsa::VerifyingKey::from_sec1_bytes(raw).map_err(|_| Error::InvalidKey)
+}
+
+/// The public halves of `xwing`: ML-DSA-65 and Ed25519.
+#[cfg(feature = "suite-xwing")]
+fn xwing_vk(ml_raw: &[u8], trad_raw: &[u8]) -> Result<(MlVk, TradVk)> {
+    let ml = MlVk::L65(Box::new(MlVerifyingKey::decode(
+        &EncodedVerifyingKey::<MlDsa65>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
+    )));
+    let pk: [u8; ED_PK] = trad_raw.try_into().map_err(|_| Error::InvalidKey)?;
+    let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk).map_err(|_| Error::InvalidKey)?;
+    // Small-order keys would let one signature verify for many messages.
+    if vk.is_weak() {
+        return Err(Error::InvalidKey);
+    }
+    Ok((ml, TradVk::Ed25519(pk)))
+}
+
+/// The public halves of `pqbox-max` and `pqbox-paranoid`: ML-DSA-87 and ECDSA P-384.
+#[cfg(feature = "suite-max")]
+fn p384_suite_vk(ml_raw: &[u8], trad_raw: &[u8]) -> Result<(MlVk, TradVk)> {
+    let ml = MlVk::L87(Box::new(MlVerifyingKey::decode(
+        &EncodedVerifyingKey::<MlDsa87>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
+    )));
+    Ok((ml, TradVk::P384(p384_vk(trad_raw)?)))
 }
 
 impl PublicKey {
@@ -190,35 +240,24 @@ impl PublicKey {
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let [ml_raw, slh_raw, trad_raw] = fields(raw, pk_lens(suite), "signing public key")?;
         // `xwing` uses ML-DSA-65 and Ed25519; `pqbox-max` and `pqbox-paranoid` ML-DSA-87 and P-384.
-        let ml = if suite == Suite::XWing {
-            MlVk::L65(Box::new(MlVerifyingKey::decode(
-                &EncodedVerifyingKey::<MlDsa65>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
-            )))
-        } else {
-            MlVk::L87(Box::new(MlVerifyingKey::decode(
-                &EncodedVerifyingKey::<MlDsa87>::try_from(ml_raw).map_err(|_| Error::InvalidKey)?,
-            )))
+        let (ml, trad) = match suite {
+            #[cfg(feature = "suite-xwing")]
+            Suite::XWing => xwing_vk(ml_raw, trad_raw)?,
+            #[cfg(feature = "suite-max")]
+            Suite::Max => p384_suite_vk(ml_raw, trad_raw)?,
+            #[cfg(feature = "paranoid")]
+            Suite::Paranoid => p384_suite_vk(ml_raw, trad_raw)?,
         };
         #[cfg(feature = "paranoid")]
-        let slh = match suite {
-            Suite::Paranoid => Some(Box::new(
+        let slh = if suite == Suite::Paranoid {
+            Some(Box::new(
                 slh_dsa::VerifyingKey::<Shake256s>::try_from(slh_raw).map_err(|_| Error::InvalidKey)?,
-            )),
-            Suite::XWing | Suite::Max => None,
+            ))
+        } else {
+            None
         };
         #[cfg(not(feature = "paranoid"))]
         let _ = slh_raw;
-        let trad = if suite == Suite::XWing {
-            let pk: [u8; ED_PK] = trad_raw.try_into().map_err(|_| Error::InvalidKey)?;
-            let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk).map_err(|_| Error::InvalidKey)?;
-            // Small-order keys would let one signature verify for many messages.
-            if vk.is_weak() {
-                return Err(Error::InvalidKey);
-            }
-            TradVk::Ed25519(pk)
-        } else {
-            TradVk::P384(p384_vk(trad_raw)?)
-        };
         let header = format::Header::current(Kind::SignPublicKey, suite.id()).to_bytes();
         let fingerprint = Sha3_256::new().chain_update(header).chain_update(raw).finalize().into();
         Ok(Self {
@@ -293,7 +332,9 @@ impl PublicKey {
         let m = message_representative(self.suite, &self.fingerprint, message);
 
         let ml_ok = match &self.ml {
+            #[cfg(feature = "suite-xwing")]
             MlVk::L65(vk) => mldsa_verify(vk, &m, lbl, ml_sig),
+            #[cfg(feature = "suite-max")]
             MlVk::L87(vk) => mldsa_verify(vk, &m, lbl, ml_sig),
         };
         #[cfg(feature = "paranoid")]
@@ -306,9 +347,11 @@ impl PublicKey {
         #[cfg(not(feature = "paranoid"))]
         let slh_ok = slh_sig.is_empty();
         let trad_ok = match &self.trad {
+            #[cfg(feature = "suite-xwing")]
             TradVk::Ed25519(pk) => {
                 <[u8; ED_SIG]>::try_from(trad_sig).is_ok_and(|s| crate::hazmat::ed25519_verify(pk, &m, &s))
             }
+            #[cfg(feature = "suite-max")]
             TradVk::P384(vk) => ecdsa_p384_verify(vk, &m, trad_sig),
         };
         // Every component is always evaluated: no early exit on the first failure.
@@ -357,6 +400,7 @@ pub(crate) fn mldsa_public_key<P: MlDsaParams>(sk: &MlSigningKey<P>) -> Vec<u8> 
 /// `r || s` signature whose `s` is in the lower half of the group order. ECDSA itself accepts
 /// both `(r, s)` and `(r, n - s)`; refusing the high-`s` twin makes the signature non-malleable,
 /// which the composite needs to be strongly unforgeable.
+#[cfg(feature = "suite-max")]
 pub(crate) fn ecdsa_p384_verify(vk: &p384::ecdsa::VerifyingKey, message: &[u8], signature: &[u8]) -> bool {
     p384::ecdsa::Signature::from_slice(signature).is_ok_and(|s| s.normalize_s() == s && vk.verify(message, &s).is_ok())
 }
@@ -444,13 +488,51 @@ impl Signature {
 }
 
 enum MlSk {
+    #[cfg(feature = "suite-xwing")]
     L65(Box<MlSigningKey<MlDsa65>>),
+    #[cfg(feature = "suite-max")]
     L87(Box<MlSigningKey<MlDsa87>>),
 }
 
 enum TradSk {
+    #[cfg(feature = "suite-xwing")]
     Ed25519(Box<ed25519_dalek::SigningKey>),
+    #[cfg(feature = "suite-max")]
     P384(Box<p384::ecdsa::SigningKey>),
+}
+
+/// The secret halves of `xwing` from ξ and the Ed25519 seed, with the bytes of their public keys.
+#[cfg(feature = "suite-xwing")]
+fn xwing_sk(xi: &ml_dsa::B32, trad_raw: &[u8]) -> Result<(MlSk, Vec<u8>, TradSk, Vec<u8>)> {
+    let ml = Box::new(MlSigningKey::<MlDsa65>::from_seed(xi));
+    let ml_pk = mldsa_public_key(&ml);
+    let seed: Zeroizing<[u8; ED_SK]> = Zeroizing::new(
+        trad_raw
+            .try_into()
+            .map_err(|_| Error::InvalidLength("signing secret key"))?,
+    );
+    let trad = Box::new(ed25519_dalek::SigningKey::from_bytes(&seed));
+    let trad_pk = trad.verifying_key().to_bytes().to_vec();
+    Ok((MlSk::L65(ml), ml_pk, TradSk::Ed25519(trad), trad_pk))
+}
+
+/// The secret halves of `pqbox-max` and `pqbox-paranoid` from ξ and the P-384 scalar, with the
+/// bytes of their public keys.
+#[cfg(feature = "suite-max")]
+fn p384_suite_sk(xi: &ml_dsa::B32, trad_raw: &[u8]) -> Result<(MlSk, Vec<u8>, TradSk, Vec<u8>)> {
+    let ml = Box::new(MlSigningKey::<MlDsa87>::from_seed(xi));
+    let ml_pk = mldsa_public_key(&ml);
+    let trad = Box::new(p384::ecdsa::SigningKey::from_slice(trad_raw).map_err(|_| Error::InvalidKey)?);
+    let trad_pk = p384::elliptic_curve::sec1::ToSec1Point::to_sec1_point(trad.verifying_key().as_affine(), false)
+        .as_bytes()
+        .to_vec();
+    Ok((MlSk::L87(ml), ml_pk, TradSk::P384(trad), trad_pk))
+}
+
+/// A fresh P-384 scalar, for `pqbox-max` and `pqbox-paranoid` key generation.
+#[cfg(feature = "suite-max")]
+fn p384_scalar<R: Rng + ?Sized>(rng: &mut R) -> Zeroizing<p384::FieldBytes> {
+    Zeroizing::new(<p384::SecretKey as p384::elliptic_curve::Generate>::generate_from_rng(rng).to_bytes())
 }
 
 /// A composite secret key. Every component key zeroizes itself on drop, and so does the
@@ -485,13 +567,13 @@ impl SecretKey {
             let slh = slh_dsa::SigningKey::<Shake256s>::new(rng);
             raw.extend_from_slice(&Zeroizing::new(slh.to_bytes())[..]);
         }
-        if suite == Suite::XWing {
-            raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng)));
-        } else {
-            raw.extend_from_slice(
-                &Zeroizing::new(<p384::SecretKey as p384::elliptic_curve::Generate>::generate_from_rng(rng).to_bytes())
-                    [..],
-            );
+        match suite {
+            #[cfg(feature = "suite-xwing")]
+            Suite::XWing => raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng))),
+            #[cfg(feature = "suite-max")]
+            Suite::Max => raw.extend_from_slice(&p384_scalar(rng)[..]),
+            #[cfg(feature = "paranoid")]
+            Suite::Paranoid => raw.extend_from_slice(&p384_scalar(rng)[..]),
         }
         Self::from_raw(suite, &raw)
     }
@@ -503,46 +585,29 @@ impl SecretKey {
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let [ml_raw, slh_raw, trad_raw] = fields(raw, sk_lens(suite), "signing secret key")?;
         let xi = Zeroizing::new(ml_dsa::B32::try_from(ml_raw).map_err(|_| Error::InvalidLength("signing secret key"))?);
-        let (ml, ml_pk) = if suite == Suite::XWing {
-            let sk = Box::new(MlSigningKey::<MlDsa65>::from_seed(&xi));
-            let pk = mldsa_public_key(&sk);
-            (MlSk::L65(sk), pk)
-        } else {
-            let sk = Box::new(MlSigningKey::<MlDsa87>::from_seed(&xi));
-            let pk = mldsa_public_key(&sk);
-            (MlSk::L87(sk), pk)
-        };
         #[cfg(feature = "paranoid")]
-        let (slh, slh_pk) = match suite {
-            Suite::Paranoid => {
-                let sk = Box::new(slh_dsa::SigningKey::<Shake256s>::try_from(slh_raw).map_err(|_| Error::InvalidKey)?);
-                let pk = AsRef::<slh_dsa::VerifyingKey<Shake256s>>::as_ref(&*sk)
-                    .to_bytes()
-                    .to_vec();
-                (Some(sk), pk)
-            }
-            Suite::XWing | Suite::Max => (None, Vec::new()),
+        let (slh, slh_pk) = if suite == Suite::Paranoid {
+            let sk = Box::new(slh_dsa::SigningKey::<Shake256s>::try_from(slh_raw).map_err(|_| Error::InvalidKey)?);
+            let pk = AsRef::<slh_dsa::VerifyingKey<Shake256s>>::as_ref(&*sk)
+                .to_bytes()
+                .to_vec();
+            (Some(sk), pk)
+        } else {
+            (None, Vec::new())
         };
         #[cfg(not(feature = "paranoid"))]
         let slh_pk = {
             let _ = slh_raw;
             Vec::new()
         };
-        let (trad, trad_pk) = if suite == Suite::XWing {
-            let seed: Zeroizing<[u8; ED_SK]> = Zeroizing::new(
-                trad_raw
-                    .try_into()
-                    .map_err(|_| Error::InvalidLength("signing secret key"))?,
-            );
-            let sk = Box::new(ed25519_dalek::SigningKey::from_bytes(&seed));
-            let pk = sk.verifying_key().to_bytes().to_vec();
-            (TradSk::Ed25519(sk), pk)
-        } else {
-            let sk = Box::new(p384::ecdsa::SigningKey::from_slice(trad_raw).map_err(|_| Error::InvalidKey)?);
-            let pk = p384::elliptic_curve::sec1::ToSec1Point::to_sec1_point(sk.verifying_key().as_affine(), false)
-                .as_bytes()
-                .to_vec();
-            (TradSk::P384(sk), pk)
+        // `xwing` uses ML-DSA-65 and Ed25519; `pqbox-max` and `pqbox-paranoid` ML-DSA-87 and P-384.
+        let (ml, ml_pk, trad, trad_pk) = match suite {
+            #[cfg(feature = "suite-xwing")]
+            Suite::XWing => xwing_sk(&xi, trad_raw)?,
+            #[cfg(feature = "suite-max")]
+            Suite::Max => p384_suite_sk(&xi, trad_raw)?,
+            #[cfg(feature = "paranoid")]
+            Suite::Paranoid => p384_suite_sk(&xi, trad_raw)?,
         };
         let public = PublicKey::from_raw(suite, &[ml_pk, slh_pk, trad_pk].concat())?;
         Ok(Self {
@@ -610,7 +675,9 @@ impl SecretKey {
         let m = message_representative(suite, &self.public.fingerprint, message);
         let mut raw = Vec::with_capacity(signature_len(suite));
         raw.extend_from_slice(&match &self.ml {
+            #[cfg(feature = "suite-xwing")]
             MlSk::L65(sk) => mldsa_sign(sk, &m, lbl, rng)?,
+            #[cfg(feature = "suite-max")]
             MlSk::L87(sk) => mldsa_sign(sk, &m, lbl, rng)?,
         });
         #[cfg(feature = "paranoid")]
@@ -622,7 +689,9 @@ impl SecretKey {
             raw.extend_from_slice(&sig.to_bytes());
         }
         match &self.trad {
+            #[cfg(feature = "suite-xwing")]
             TradSk::Ed25519(sk) => raw.extend_from_slice(&ed25519_dalek::Signer::sign(&**sk, &m).to_bytes()),
+            #[cfg(feature = "suite-max")]
             TradSk::P384(sk) => {
                 // Low-`s` form: the only form verification accepts.
                 let sig: p384::ecdsa::Signature = sk.sign(&m);
@@ -658,7 +727,7 @@ mod tests {
             .unwrap();
             let sk2 = SecretKey::from_bytes_with_policy(&sk.to_bytes(), all).unwrap();
             assert_eq!(sk2.public_key(), sk.public_key());
-            if suite != Suite::Max {
+            if suite.id() != 0x02 {
                 let refused = Error::SuiteNotAllowed(suite.name());
                 assert_eq!(PublicKey::from_bytes(&sk.public_key().to_bytes()), Err(refused));
                 assert_eq!(Signature::from_bytes(&sig.to_bytes()), Err(refused));
@@ -673,7 +742,7 @@ mod tests {
     #[test]
     fn debug_redacts_secrets() {
         let mut rng = rng();
-        let sk = SecretKey::generate(Suite::Max, &mut rng).unwrap();
+        let sk = SecretKey::generate(Suite::ALL[0], &mut rng).unwrap();
         let dbg = format!("{sk:?}");
         assert!(dbg.contains("redacted"));
         let hex = crate::test_util::to_hex(&sk.as_raw()[..8]);
@@ -684,10 +753,15 @@ mod tests {
     fn secret_types_zeroize_on_drop() {
         fn assert_zod<T: ZeroizeOnDrop>() {}
         assert_zod::<SecretKey>();
+        #[cfg(feature = "suite-xwing")]
+        assert_zod::<MlSigningKey<MlDsa65>>();
+        #[cfg(feature = "suite-max")]
         assert_zod::<MlSigningKey<MlDsa87>>();
         #[cfg(feature = "paranoid")]
         assert_zod::<slh_dsa::SigningKey<Shake256s>>();
+        #[cfg(feature = "suite-max")]
         assert_zod::<p384::ecdsa::SigningKey>();
+        #[cfg(feature = "suite-xwing")]
         assert_zod::<ed25519_dalek::SigningKey>();
     }
 }

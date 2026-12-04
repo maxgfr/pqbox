@@ -35,12 +35,18 @@
 //! cannot be checked this way; a corrupted McEliece secret key makes `open` fail with
 //! [`Error::Decrypt`].)
 
+#[cfg(feature = "suite-max")]
 use libcrux_ml_kem::mlkem1024::{MlKem1024Ciphertext, MlKem1024PrivateKey, MlKem1024PublicKey, portable as mlkem1024};
+#[cfg(feature = "suite-max")]
 use p384::elliptic_curve::Generate;
+#[cfg(feature = "suite-max")]
 use p384::elliptic_curve::sec1::ToSec1Point;
 use sha3::{Digest, Sha3_256};
+#[cfg(feature = "suite-xwing")]
 use x_wing::{DecapsulationKeyRejectNonContrib, Decapsulator, KeyExport, TryDecapsulate};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+#[cfg(feature = "suite-max")]
+use zeroize::Zeroize;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::format::{self, Kind, VERSION_2, fields};
 use crate::{Error, Result, Rng, Suite, SuitePolicy};
@@ -80,7 +86,9 @@ pub const LABEL_PARANOID: &[u8] = b"pqbox/v1/kem-paranoid";
 #[must_use]
 pub fn public_key_len(suite: Suite) -> usize {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => x_wing::ENCAPSULATION_KEY_SIZE,
+        #[cfg(feature = "suite-max")]
         Suite::Max => MLKEM1024_EK_LEN + P384_POINT_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_EK_LEN + MCELIECE_PK_LEN + P384_POINT_LEN,
@@ -91,7 +99,9 @@ pub fn public_key_len(suite: Suite) -> usize {
 #[must_use]
 pub fn secret_key_len(suite: Suite) -> usize {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => x_wing::DECAPSULATION_KEY_SIZE,
+        #[cfg(feature = "suite-max")]
         Suite::Max => MLKEM_SEED_LEN + P384_SCALAR_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN + FINGERPRINT_LEN,
@@ -102,7 +112,9 @@ pub fn secret_key_len(suite: Suite) -> usize {
 #[must_use]
 pub fn ciphertext_len(suite: Suite) -> usize {
     match suite {
+        #[cfg(feature = "suite-xwing")]
         Suite::XWing => x_wing::CIPHERTEXT_SIZE,
+        #[cfg(feature = "suite-max")]
         Suite::Max => MLKEM1024_CT_LEN + P384_POINT_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_CT_LEN + MCELIECE_CT_LEN + P384_POINT_LEN,
@@ -118,6 +130,7 @@ impl ZeroizeOnDrop for SharedSecret {}
 impl SharedSecret {
     /// Copies a 32-byte secret into a new zeroizing buffer (the caller keeps the source wrapped
     /// in `Zeroizing` too, so neither copy outlives its use).
+    #[cfg(feature = "suite-xwing")]
     fn copy_from(bytes: &[u8]) -> Result<Self> {
         let mut out = Zeroizing::new([0u8; SHARED_SECRET_LEN]);
         if bytes.len() != SHARED_SECRET_LEN {
@@ -147,12 +160,15 @@ impl core::fmt::Debug for SharedSecret {
     }
 }
 
+#[cfg(feature = "suite-max")]
 type MlEk = MlKem1024PublicKey;
 
 /// An ML-KEM-1024 decapsulation key (the expanded FIPS 203 `dk`, as libcrux keeps it), zeroized
 /// on drop: libcrux's key types do not zeroize themselves.
+#[cfg(feature = "suite-max")]
 struct MlDk(MlKem1024PrivateKey);
 
+#[cfg(feature = "suite-max")]
 impl Zeroize for MlDk {
     fn zeroize(&mut self) {
         // `IndexMut<RangeFrom<usize>>` is libcrux's mutable view of the key bytes; `0..` cannot
@@ -161,21 +177,22 @@ impl Zeroize for MlDk {
     }
 }
 
+#[cfg(feature = "suite-max")]
 impl Drop for MlDk {
     fn drop(&mut self) {
         self.zeroize();
     }
 }
 
+#[cfg(feature = "suite-max")]
 impl ZeroizeOnDrop for MlDk {}
 
 #[derive(Clone)]
 enum PkInner {
+    #[cfg(feature = "suite-xwing")]
     XWing(Box<x_wing::EncapsulationKey>),
-    Max {
-        ml: Box<MlEk>,
-        ec: p384::PublicKey,
-    },
+    #[cfg(feature = "suite-max")]
+    Max { ml: Box<MlEk>, ec: p384::PublicKey },
     #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlEk>,
@@ -212,6 +229,7 @@ fn fingerprint(suite: Suite, raw: &[u8]) -> [u8; FINGERPRINT_LEN] {
 }
 
 /// Parses an ML-KEM-1024 encapsulation key, with the FIPS 203 modulus check (section 7.2).
+#[cfg(feature = "suite-max")]
 fn mlkem_ek(raw: &[u8]) -> Result<Box<MlEk>> {
     let key = MlEk::try_from(raw).map_err(|_| Error::InvalidLength("ML-KEM-1024 public key"))?;
     if !mlkem1024::validate_public_key(&key) {
@@ -222,6 +240,7 @@ fn mlkem_ek(raw: &[u8]) -> Result<Box<MlEk>> {
 
 /// ML-KEM-1024 encapsulation. Draws the 32-byte message `m` from `rng` in one call, as RustCrypto's
 /// `ml-kem` did, so a seeded RNG gives the same ciphertext as before.
+#[cfg(feature = "suite-max")]
 fn mlkem_encapsulate<R: Rng + ?Sized>(ek: &MlEk, rng: &mut R) -> (MlKem1024Ciphertext, Zeroizing<[u8; 32]>) {
     let m = Zeroizing::new(crate::random::<32, R>(rng));
     let (ct, ss) = mlkem1024::encapsulate(ek, *m);
@@ -229,6 +248,7 @@ fn mlkem_encapsulate<R: Rng + ?Sized>(ek: &MlEk, rng: &mut R) -> (MlKem1024Ciphe
 }
 
 /// Parses an uncompressed SEC1 P-384 point: on the curve, not the identity.
+#[cfg(feature = "suite-max")]
 pub(crate) fn p384_point(raw: &[u8]) -> Result<p384::PublicKey> {
     if raw.len() != P384_POINT_LEN || raw.first() != Some(&0x04) {
         return Err(Error::InvalidKey);
@@ -236,6 +256,7 @@ pub(crate) fn p384_point(raw: &[u8]) -> Result<p384::PublicKey> {
     p384::PublicKey::from_sec1_bytes(raw).map_err(|_| Error::InvalidKey)
 }
 
+#[cfg(feature = "suite-max")]
 fn p384_encode(pk: &p384::PublicKey) -> Vec<u8> {
     pk.to_sec1_point(false).as_bytes().to_vec()
 }
@@ -256,6 +277,7 @@ impl PublicKey {
     /// P-384 points off the curve).
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let inner = match suite {
+            #[cfg(feature = "suite-xwing")]
             Suite::XWing => {
                 let [_, x] = fields(raw, [x_wing::ENCAPSULATION_KEY_SIZE - 32, 32], "KEM public key")?;
                 let x: [u8; 32] = x.try_into().map_err(|_| Error::InvalidLength("KEM public key"))?;
@@ -264,6 +286,7 @@ impl PublicKey {
                     x_wing::EncapsulationKey::try_from(raw).map_err(|_| Error::InvalidKey)?,
                 ))
             }
+            #[cfg(feature = "suite-max")]
             Suite::Max => {
                 let [ml, ec] = fields(raw, [MLKEM1024_EK_LEN, P384_POINT_LEN], "KEM public key")?;
                 PkInner::Max {
@@ -343,6 +366,7 @@ impl PublicKey {
     /// passed parsing).
     pub fn encapsulate<R: Rng + ?Sized>(&self, rng: &mut R) -> Result<(Ciphertext, SharedSecret)> {
         match &self.inner {
+            #[cfg(feature = "suite-xwing")]
             PkInner::XWing(ek) => {
                 let (ct, ss) = x_wing::Encapsulate::encapsulate_with_rng(&**ek, rng);
                 let ss = Zeroizing::new(ss);
@@ -354,6 +378,7 @@ impl PublicKey {
                     SharedSecret::copy_from(&ss)?,
                 ))
             }
+            #[cfg(feature = "suite-max")]
             PkInner::Max { ml, ec } => {
                 let (ct_m, ss_m) = mlkem_encapsulate(ml, rng);
                 let (ct_x, ss_x) = p384_encapsulate(ec, rng);
@@ -395,6 +420,7 @@ impl PublicKey {
     }
 }
 
+#[cfg(feature = "suite-max")]
 fn p384_encapsulate<R: Rng + ?Sized>(pk: &p384::PublicKey, rng: &mut R) -> (Vec<u8>, Zeroizing<[u8; 48]>) {
     let esk = <p384::ecdh::EphemeralSecret as Generate>::generate_from_rng(rng);
     let ct = p384_encode(&esk.public_key());
@@ -404,6 +430,7 @@ fn p384_encapsulate<R: Rng + ?Sized>(pk: &p384::PublicKey, rng: &mut R) -> (Vec<
     (ct, out)
 }
 
+#[cfg(feature = "suite-max")]
 fn combine_max(ss_m: &[u8], ss_x: &[u8; 48], ct_x: &[u8], pk_x: &[u8]) -> SharedSecret {
     let ss: [u8; 32] = Sha3_256::new()
         .chain_update(ss_m)
@@ -508,11 +535,10 @@ impl Ciphertext {
 }
 
 enum SkInner {
+    #[cfg(feature = "suite-xwing")]
     XWing(Box<DecapsulationKeyRejectNonContrib>),
-    Max {
-        ml: Box<MlDk>,
-        ec: p384::SecretKey,
-    },
+    #[cfg(feature = "suite-max")]
+    Max { ml: Box<MlDk>, ec: p384::SecretKey },
     #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlDk>,
@@ -564,6 +590,7 @@ impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
 
 /// Expands an ML-KEM-1024 seed `d ‖ z` (FIPS 203 `ML-KEM.KeyGen_internal`) into the
 /// decapsulation key and the bytes of the encapsulation key.
+#[cfg(feature = "suite-max")]
 fn mlkem_keypair(seed: &[u8]) -> Result<(Box<MlDk>, Vec<u8>)> {
     let seed: Zeroizing<[u8; MLKEM_SEED_LEN]> =
         Zeroizing::new(seed.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
@@ -571,6 +598,7 @@ fn mlkem_keypair(seed: &[u8]) -> Result<(Box<MlDk>, Vec<u8>)> {
     Ok((Box::new(MlDk(dk)), ek.as_ref().to_vec()))
 }
 
+#[cfg(feature = "suite-max")]
 fn p384_secret(raw: &[u8]) -> Result<p384::SecretKey> {
     p384::SecretKey::from_slice(raw).map_err(|_| Error::InvalidKey)
 }
@@ -586,10 +614,12 @@ impl SecretKey {
     /// Never in practice; kept fallible so that every suite shares one signature.
     pub fn generate<R: Rng + ?Sized>(suite: Suite, rng: &mut R) -> Result<Self> {
         match suite {
+            #[cfg(feature = "suite-xwing")]
             Suite::XWing => {
                 let seed = Zeroizing::new(crate::random::<32, R>(rng));
                 Self::from_raw(suite, &seed[..])
             }
+            #[cfg(feature = "suite-max")]
             Suite::Max => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
@@ -631,6 +661,7 @@ impl SecretKey {
     /// public key fingerprint bound in the secret key does not match its components).
     pub fn from_raw(suite: Suite, raw: &[u8]) -> Result<Self> {
         let (inner, public_raw, bound_fingerprint): (SkInner, Vec<u8>, Option<&[u8]>) = match suite {
+            #[cfg(feature = "suite-xwing")]
             Suite::XWing => {
                 let seed: Zeroizing<[u8; 32]> =
                     Zeroizing::new(raw.try_into().map_err(|_| Error::InvalidLength("KEM secret key"))?);
@@ -638,6 +669,7 @@ impl SecretKey {
                 let pk = KeyExport::to_bytes(dk.encapsulation_key()).to_vec();
                 (SkInner::XWing(Box::new(dk)), pk, None)
             }
+            #[cfg(feature = "suite-max")]
             Suite::Max => {
                 let [seed, ec] = fields(raw, [MLKEM_SEED_LEN, P384_SCALAR_LEN], "KEM secret key")?;
                 let (ml, ml_pk) = mlkem_keypair(seed)?;
@@ -741,12 +773,14 @@ impl SecretKey {
             });
         }
         match &self.inner {
+            #[cfg(feature = "suite-xwing")]
             SkInner::XWing(dk) => {
                 let c = x_wing::Ciphertext::try_from(ct.raw.as_slice())
                     .map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
                 let ss = Zeroizing::new(dk.try_decapsulate(&c).map_err(|_| Error::Decrypt)?);
                 SharedSecret::copy_from(&ss)
             }
+            #[cfg(feature = "suite-max")]
             SkInner::Max { ml, ec } => {
                 let [ct_m, ct_x] = fields(&ct.raw, [MLKEM1024_CT_LEN, P384_POINT_LEN], "KEM ciphertext")?;
                 let ss_m = mlkem_decapsulate(ml, ct_m)?;
@@ -781,11 +815,13 @@ impl SecretKey {
     }
 }
 
+#[cfg(feature = "suite-max")]
 fn mlkem_decapsulate(dk: &MlDk, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
     let ct = MlKem1024Ciphertext::try_from(ct).map_err(|_| Error::InvalidLength("KEM ciphertext"))?;
     Ok(Zeroizing::new(mlkem1024::decapsulate(&dk.0, &ct)))
 }
 
+#[cfg(feature = "suite-max")]
 fn p384_decapsulate(sk: &p384::SecretKey, ct: &[u8]) -> Result<Zeroizing<[u8; 48]>> {
     let point = p384_point(ct).map_err(|_| Error::Decrypt)?;
     let ss = sk.diffie_hellman(&point);
@@ -821,7 +857,7 @@ mod tests {
             assert_eq!(Ciphertext::from_bytes_with_policy(&ct.to_bytes(), all).unwrap(), ct);
             // The default policy accepts pqbox-max only.
             let default = PublicKey::from_bytes(&sk.public_key().to_bytes());
-            if suite == Suite::Max {
+            if suite.id() == 0x02 {
                 assert_eq!(default.unwrap(), pk);
             } else {
                 assert_eq!(default.unwrap_err(), Error::SuiteNotAllowed(suite.name()));
@@ -848,6 +884,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "suite-max", feature = "suite-xwing"))]
     #[test]
     fn cross_suite_is_rejected() {
         let mut rng = rng();
@@ -915,7 +952,7 @@ mod tests {
     #[test]
     fn debug_redacts_secrets() {
         let mut rng = rng();
-        let sk = SecretKey::generate(Suite::Max, &mut rng).unwrap();
+        let sk = SecretKey::generate(Suite::ALL[0], &mut rng).unwrap();
         let dbg = format!("{sk:?}");
         assert!(dbg.contains("redacted"));
         let hex = crate::test_util::to_hex(&sk.as_raw()[..8]);
@@ -929,14 +966,18 @@ mod tests {
         fn assert_zod<T: ZeroizeOnDrop>() {}
         assert_zod::<SecretKey>();
         assert_zod::<SharedSecret>();
+        #[cfg(feature = "suite-max")]
         assert_zod::<MlDk>();
+        #[cfg(feature = "suite-max")]
         assert_zod::<p384::SecretKey>();
+        #[cfg(feature = "suite-xwing")]
         assert_zod::<x_wing::DecapsulationKey>();
         #[cfg(feature = "paranoid")]
         assert_zod::<classic_mceliece_rust::SecretKey<'static>>();
     }
 
     /// libcrux's decapsulation key does not zeroize itself; the `MlDk` wrapper wipes every byte.
+    #[cfg(feature = "suite-max")]
     #[test]
     fn mlkem_decapsulation_key_zeroizes() {
         let (mut dk, _) = mlkem_keypair(&[7u8; MLKEM_SEED_LEN]).unwrap();

@@ -21,6 +21,20 @@
 //! and HMAC-SHA-256 ([`kdf`]), SHA-256, SHA3-256 and BLAKE3 ([`hash`]), Argon2id ([`password`]).
 //! Sealed boxes ([`seal`]) combine a suite's KEM with HKDF-SHA-256 and XChaCha20-Poly1305.
 //!
+//! # Cargo features
+//!
+//! | Feature | Default | Compiles |
+//! |---|---|---|
+//! | `suite-max` | yes | the `pqbox-max` suite: ML-KEM-1024 (`libcrux-ml-kem`), ML-DSA-87, P-384 |
+//! | `suite-xwing` | yes | the `xwing` suite: X-Wing (`x-wing`, `ml-kem`), ML-DSA-65, X25519, Ed25519 |
+//! | `password` | yes | [`password`]: Argon2id (`argon2`) |
+//! | `paranoid` | no | the `pqbox-paranoid` suite: Classic McEliece, SLH-DSA; implies `suite-max` |
+//!
+//! [`aead`], [`kdf`], [`hash`], [`format`], [`ct_eq`] and [`Error`] are always compiled. The
+//! suite modules ([`suite`], [`kem`], [`sign`], [`seal`], [`hazmat`]) need at least one of
+//! `suite-max` and `suite-xwing`. A suite that is compiled out keeps its id and name: its objects
+//! are refused with [`Error::SuiteNotEnabled`], never parsed as another suite.
+//!
 //! The crate is sans-IO: it never touches files, the network or the clock, and every function
 //! that needs randomness takes a caller-provided CSPRNG ([`Rng`]).
 #![forbid(unsafe_code)]
@@ -42,16 +56,24 @@ pub mod aead;
 pub mod error;
 pub mod format;
 pub mod hash;
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub mod hazmat;
 pub mod kdf;
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub mod kem;
+#[cfg(feature = "password")]
 pub mod password;
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub mod seal;
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub mod sign;
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub mod suite;
 
 pub use error::{Error, Result};
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub use seal::{open, open_with_policy, seal};
+#[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
 pub use suite::{Suite, SuitePolicy};
 
 /// A cryptographically secure RNG as this crate expects it (`rand_core` 0.10, infallible).
@@ -90,6 +112,7 @@ pub(crate) mod test_util {
             .collect()
     }
 
+    #[cfg(any(feature = "suite-max", feature = "suite-xwing"))]
     pub fn to_hex(b: &[u8]) -> String {
         use core::fmt::Write;
         b.iter().fold(String::new(), |mut s, x| {

@@ -238,7 +238,7 @@
 <section id="install" aria-labelledby="install-title">
   <div class="wrap">
     <h2 id="install-title">Install</h2>
-    <div class="code"><pre><code>cargo add pqbox                      <span class="c"># Rust library (--features paranoid for pqbox-paranoid)</span>
+    <div class="code"><pre><code>cargo add pqbox                      <span class="c"># Rust library: every suite but pqbox-paranoid</span>
 pip install pqbox                    <span class="c"># Python ≥ 3.10</span>
 npm install pqbox                    <span class="c"># Node ≥ 20 and browsers</span>
 cargo install --locked pqbox-cli     <span class="c"># the pqbox command</span>
@@ -252,9 +252,20 @@ brew install maxgfr/tap/pqbox        <span class="c"># the pqbox command, from H
     <p>The Rust examples also need an RNG: pqbox takes a caller-provided CSPRNG.</p>
     <div class="code"><pre><code><span class="c"># Cargo.toml</span>
 [dependencies]
-pqbox = "1.1"
+pqbox = "1.2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 rand_core = "0.10"</code></pre></div>
+    <p><strong>Choosing features.</strong> The crate compiles each suite and Argon2id behind a cargo
+      feature: <code>suite-max</code>, <code>suite-xwing</code> and <code>password</code> are on by
+      default (what every release before 1.2 compiled), <code>paranoid</code> is off. An application
+      that turns the default off builds only what it lists: with <code>password</code> alone, no
+      post-quantum crate, no curve and no libcrux is compiled (49 crates instead of 83). An object
+      of a suite that is compiled out is refused with <code>SuiteNotEnabled</code>; the bytes never
+      change. The Python wheels and the npm package keep every suite.</p>
+    <div class="code"><pre><code><span class="c"># Password-protected files: Argon2id, XChaCha20-Poly1305, SHA-256</span>
+pqbox = { version = "1.2", default-features = false, features = ["password"] }
+<span class="c"># Sealed boxes and signatures (pqbox-max) and Argon2id, without xwing</span>
+pqbox = { version = "1.2", default-features = false, features = ["suite-max", "password"] }</code></pre></div>
   </div>
 </section>
 
