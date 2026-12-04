@@ -1,6 +1,6 @@
 {
   "name": "pqbox",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Post-quantum crypto toolkit (ML-KEM, ML-DSA, SLH-DSA, Classic McEliece hybrids, sealed boxes, AEAD, KDF, hashing, Argon2id) compiled from Rust to WebAssembly",
   "license": "MIT",
   "author": "maxgfr",
