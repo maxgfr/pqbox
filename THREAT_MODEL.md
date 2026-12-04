@@ -62,8 +62,8 @@ McEliece retries until it finds a usable key. In WebAssembly under Node 24, the 
 generation took 6.5 to 11.6 s. Symmetric primitives on 64 KiB:
 XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, BLAKE3 26 µs.
 
-`pqbox-paranoid` is **experimental**: its SLH-DSA half comes from `slh-dsa` 0.2.0-rc.5, a release
-candidate. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
+`pqbox-paranoid` is **experimental**: its SLH-DSA half comes from `slh-dsa` 0.2.0, a pre-1.0 crate
+that has not been audited. The Rust crates compile it only with the `paranoid` cargo feature (off by default); the
 Python wheels and the npm package include it.
 
 `pqbox-paranoid` is also **not recommended for new keys**. BSI's
@@ -140,7 +140,7 @@ For everything else, use `pqbox-max`.
   - `libcrux-ml-kem` (Cryspen), whose formal verification covers panic freedom and functional
     correctness of most of its code but not constant time or its `ind_cpa` and sampling modules
     ([docs/BACKENDS.md](docs/BACKENDS.md));
-  - `slh-dsa`, which is a release candidate;
+  - `slh-dsa` (RustCrypto);
   - `classic-mceliece-rust`, a community crate.
 
   pqbox has not been audited either. A bug in any of them can void the guarantees above. Hybrids

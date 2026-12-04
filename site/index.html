@@ -164,7 +164,7 @@
         (HQC or FrodoKEM, which needs a new suite id) is pending; until then, use
         <code>pqbox-max</code>.</li>
       <li><strong><code>pqbox-paranoid</code> is also experimental</strong>: its SLH-DSA half comes from
-        <code>slh-dsa</code> 0.2.0-rc.5, a release candidate. The Rust crates build it only with the
+        <code>slh-dsa</code> 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates build it only with the
         <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
       <li><strong>Combiners.</strong> The <code>pqbox-max</code> and <code>pqbox-paranoid</code> KEM
         combiners are modeled on X-Wing but are pqbox's own, not IETF-standardized, with no
@@ -409,7 +409,7 @@ pqbox selftest                                   <span class="c"># offline; exit
       the hybrid combiners, the composite signature framing and the wire format.</p>
     <div class="note" role="note">
       <p><strong>Not independently audited.</strong> The post-quantum crates (<code>ml-kem</code>,
-        <code>ml-dsa</code>, <code>x-wing</code>, <code>slh-dsa</code>, a release candidate) come
+        <code>ml-dsa</code>, <code>x-wing</code>, <code>slh-dsa</code>) come
         from RustCrypto, which has not had them audited; <code>libcrux-ml-kem</code> is partly
         formally verified (not for constant time) but has no public audit; and
         <code>classic-mceliece-rust</code> is a community crate. pqbox itself has not been

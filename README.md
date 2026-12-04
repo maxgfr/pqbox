@@ -43,7 +43,7 @@ caller onto a suite it did not choose (for instance by handing over an `xwing` p
 Key generation takes the suite by name and needs no policy.
 
 **The `paranoid` feature.** `pqbox-paranoid` is **experimental**: its SLH-DSA half comes from
-`slh-dsa` 0.2.0-rc.5, a release candidate. The Rust crates compile it only with the `paranoid`
+`slh-dsa` 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates compile it only with the `paranoid`
 cargo feature, off by default (`cargo add pqbox --features paranoid`,
 `cargo install --locked pqbox-cli --features paranoid`); without it, paranoid objects are refused with
 `SuiteNotEnabled`. The Python wheels and the npm package include it: it adds about 66 KB to a
@@ -118,12 +118,12 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
-| Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0-rc.5 (release candidate) |
+| Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0 |
 | Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Sealed box | suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305 | |
 | AEAD | XChaCha20-Poly1305 (default), AES-256-GCM | `chacha20poly1305` 0.11.0, `aes-gcm` 0.11.1 |
 | KDF / MAC | HKDF-SHA-256, HMAC-SHA-256 | `hkdf` 0.13.0, `hmac` 0.13.0 |
-| Hash | SHA-256, SHA3-256, BLAKE3 | `sha2` 0.11.1, `sha3` 0.12.0, `blake3` 1.8.9 |
+| Hash | SHA-256, SHA3-256, BLAKE3 | `sha2` 0.11.3, `sha3` 0.12.0, `blake3` 1.8.9 |
 | Password | Argon2id (64 MiB, t=3, p=1 by default; verification and key derivation capped at 256 MiB, t=10, p=8): PHC strings, and keys derived from a password and a stored salt | `argon2` 0.6.0 |
 
 Symmetric keys are always 256-bit.
@@ -398,7 +398,7 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
 ## Security notes
 
 - **The post-quantum crates are not independently audited.** `ml-kem`, `ml-dsa`, `x-wing` and
-  `slh-dsa` (a release candidate) come from RustCrypto, which has not had them audited, and
+  `slh-dsa` come from RustCrypto, which has not had them audited, and
   `classic-mceliece-rust` is a community crate. `libcrux-ml-kem` (ML-KEM-1024) is partly formally
   verified (panic freedom and functional correctness of most of its code, not constant time; see
   [docs/BACKENDS.md](docs/BACKENDS.md)) but has no public audit either. pqbox itself has not been
