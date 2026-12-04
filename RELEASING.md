@@ -36,6 +36,16 @@ and its lockfile, and installed with `npm ci --ignore-scripts`. To update it, ch
 in `package.json`, run `npm install --package-lock-only --ignore-scripts` in `scripts/release`,
 and commit both files.
 
+The toolchain holds no pre-release. semantic-release 26 depends on beta versions of
+`@semantic-release/commit-analyzer` (14), `@semantic-release/release-notes-generator` (15) and
+`@semantic-release/npm` (14), so `package.json` overrides them with their latest stable versions
+(13.0.1, 14.1.1, 13.2.0); a dry run analyzes commits and writes release notes exactly as
+semantic-release 25 did. `conventional-changelog-conventionalcommits` stays on 9, since 10 needs the
+writer of release-notes-generator 15 ([`dependabot.yml`](.github/dependabot.yml) ignores its
+majors). Drop each override once the plugin's new major is stable, and the `ignore` with
+release-notes-generator's. semantic-release 26 needs Node 26.13 or later, which the release jobs
+set up.
+
 ## Verify a release
 
 Every asset of a GitHub release made after v1.1.0 (the CLI binaries, the wheels, the sdist, the
