@@ -403,6 +403,14 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
   verified (panic freedom and functional correctness of most of its code, not constant time; see
   [docs/BACKENDS.md](docs/BACKENDS.md)) but has no public audit either. pqbox itself has not been
   audited.
+- **2026 research on ML-KEM and ML-DSA.** The quantum algorithms for module lattices that
+  Anthropic published on November 30, 2026 are not practical against ML-KEM or ML-DSA. Trail of
+  Bits and the Cloud Security Alliance advise continuing the migration, and the CSA advises the
+  highest parameter set each application supports, which `pqbox-max` already uses (ML-KEM-1024,
+  ML-DSA-87). Against the year's implementation attacks: pqbox's ML-KEM decapsulation compares the
+  whole ciphertext (the wolfSSL bug of ePrint 2026/1682), ML-DSA signing is hedged, and fault and
+  power attacks on a device the attacker can touch are out of scope. X-Wing is still an
+  Internet-Draft. Details and sources: [THREAT_MODEL.md](THREAT_MODEL.md#recent-research-2026).
 - **Why bother now: harvest now, decrypt later.** No practical break of RSA is publicly known, and
   no cryptographically relevant quantum computer is known to exist. Data recorded today, however,
   can be decrypted whenever one appears. Hybrids protect it against that while keeping a classical
