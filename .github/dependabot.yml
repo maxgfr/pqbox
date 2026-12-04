@@ -113,6 +113,11 @@ updates:
     groups:
       release-tooling:
         patterns: ["*"]
+    # semantic-release 26 runs on the stable plugins its package.json overrides (RELEASING.md); the
+    # preset's major 10 needs release-notes-generator 15, still a beta. Lift once it is stable.
+    ignore:
+      - dependency-name: conventional-changelog-conventionalcommits
+        update-types: ["version-update:semver-major"]
 
   # maturin, the build backend in pyproject.toml.
   - package-ecosystem: pip
