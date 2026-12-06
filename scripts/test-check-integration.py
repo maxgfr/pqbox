@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -11,24 +12,74 @@ spec.loader.exec_module(integration)
 
 
 class LockFileTests(unittest.TestCase):
-    def test_ecosystems(self):
-        cases = {
-            "package-lock.json": json.dumps({"packages": {"node_modules/pqbox": {"version": "1.2.1"}}}),
-            "pnpm-lock.yaml": "packages:\n  pqbox@1.2.1:\n",
-            "bun.lock": '"pqbox": ["pqbox@1.2.1", "", {}]',
-            "Cargo.lock": '[[package]]\nname = "pqbox"\nversion = "1.2.1"\n',
-        }
+    def parse(self, filename, data):
         with tempfile.TemporaryDirectory() as tmp:
-            for filename, data in cases.items():
-                p = Path(tmp) / filename
-                p.write_text(data)
-                self.assertEqual(integration.lock_versions(p)["pqbox"], {(1, 2, 1)})
+            p = Path(tmp) / filename
+            p.write_text(data)
+            return integration.lock_versions(p)
+
+    def test_ecosystems(self):
+        cases = [
+            ("package-lock.json", json.dumps({
+                "lockfileVersion": 3,
+                "packages": {"node_modules/pqbox": {"version": "1.2.1"}}
+            })),
+            ("package-lock.json", json.dumps({
+                "lockfileVersion": 1,
+                "dependencies": {"other": {"version": "1.0.0",
+                    "dependencies": {"pqbox": {"version": "1.2.1"}}}}
+            })),
+            ("pnpm-lock.yaml", "packages:\n  pqbox@1.2.1:\n"),
+            ("pnpm-lock.yaml", "packages:\n  '/pqbox/1.2.1':\n"),
+            ("pnpm-lock.yaml", "packages:\n  'pqbox@1.2.1(other@1.0.0)': {}\n"),
+            ("bun.lock", '{"packages": {"pqbox": ["pqbox@1.2.1", "", {}],},}'),
+            ("yarn.lock", '# yarn lockfile v1\npqbox@^1.2.0:\n  version "1.2.1"\n'),
+            ("yarn.lock", '"pqbox@npm:^1.2.0, pqbox@npm:^1.2.1":\n  version: 1.2.1\n'),
+            ("Cargo.lock", '[[package]]\nname = "pqbox"\nversion = "1.2.1"\n'),
+            ("uv.lock", '[[package]]\nname = "pqbox"\nversion = "1.2.1"\n'),
+            ("poetry.lock", '[[package]]\nname = "pqbox"\nversion = "1.2.1"\n'),
+        ]
+        for filename, data in cases:
+            with self.subTest(filename=filename, data=data):
+                self.assertEqual(self.parse(filename, data)["pqbox"], {(1, 2, 1)})
 
     def test_legacy_llm_detected(self):
+        data = '{"packages": {"llm-connect": ["llm-connect@2.11.1", "", {}]}}'
+        self.assertEqual(self.parse("bun.lock", data)["llm-connect"], {(2, 11, 1)})
+
+    def test_yarn_uses_resolved_version(self):
+        data = 'pqbox@^1.0.0:\n  version "1.3.0"\n'
+        self.assertEqual(self.parse("yarn.lock", data)["pqbox"], {(1, 3, 0)})
+
+    def test_all_resolved_versions_are_detected(self):
+        data = 'pqbox@^1.0.0:\n  version "1.1.0"\npqbox@^1.3.0:\n  version "1.3.0"\n'
+        self.assertEqual(self.parse("yarn.lock", data)["pqbox"], {(1, 1, 0), (1, 3, 0)})
+
+    def test_scope_is_not_a_same_named_unscoped_package(self):
+        data = json.dumps({"packages": {"node_modules/@other/pqbox": {"version": "1.3.0"}}})
+        self.assertEqual(self.parse("package-lock.json", data)["pqbox"], set())
+
+    def test_missing_or_unrecognized_resolution(self):
+        for filename, data in [
+            ("package-lock.json", '{"packages": {"node_modules/pqbox": {"version": "file:local"}}}'),
+            ("yarn.lock", 'pqbox@^1.2.1:\n'),
+        ]:
+            with self.subTest(filename=filename):
+                with self.assertRaises(ValueError):
+                    self.parse(filename, data)
+
+    def test_run_checks_every_locked_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "bun.lock"
-            p.write_text('"llm-connect": ["llm-connect@2.11.1", "", {}]')
-            self.assertEqual(integration.lock_versions(p)["llm-connect"], {(2, 11, 1)})
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            (repo / "Cargo.lock").write_text(
+                '[[package]]\nname = "pqbox"\nversion = "1.3.0"\n'
+                '[[package]]\nname = "pqbox"\nversion = "1.1.0"\n'
+            )
+            subprocess.run(["git", "-C", tmp, "add", "Cargo.lock"], check=True)
+            errors = integration.run(repo, {"pqbox"})
+            self.assertEqual(len(errors), 1)
+            self.assertIn("pqbox 1.1.0 is outside the approved range", errors[0])
 
 
 if __name__ == "__main__":

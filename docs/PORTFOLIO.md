@@ -23,7 +23,8 @@ experimental suites are not a substitute for standardised primitives.
 
 ## Dependency gate
 
-Use a reviewed, pinned copy of the repository's read-only checker:
+Use a reviewed, pinned copy of the repository's read-only checker with Python
+3.11 or newer:
 
 ```sh
 python3 scripts/check-integration.py /path/to/app --require-pqbox
@@ -35,6 +36,10 @@ shared secret-store library. Apps without app-owned encryption do not require
 a cryptographic dependency merely to pass a gate. The checker does not read
 secret values, and cannot validate a protocol or key-handling design. A clean
 report is a supply-chain gate, not a FIPS 140 validation or security certification.
+It reads resolved package versions (not dependency selectors) from npm, Cargo,
+uv, Poetry, pnpm, Yarn and Bun text lockfiles. Unrecognized versions of the
+required libraries and unreadable lockfiles fail the gate; it does not verify
+the provenance or integrity of the resolved packages.
 
 For GitHub Actions, callers can pin the reusable
 `.github/workflows/consumer-policy.yml` workflow to a reviewed commit of

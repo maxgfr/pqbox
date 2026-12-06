@@ -33,40 +33,134 @@ def files(root: Path) -> list[Path]:
     return [root / p.decode("utf-8") for p in tracked.split(b"\0") if p]
 
 
+def add_version(results: dict[str, set[tuple[int, int, int]]], name: str, value: object) -> None:
+    if name not in results:
+        return
+    found = version(value) if isinstance(value, str) else None
+    if found is None:
+        raise ValueError(f"unrecognized locked version for {name}")
+    results[name].add(found)
+
+
+def npm_versions(data: dict, results: dict[str, set[tuple[int, int, int]]]) -> None:
+    if "packages" in data:  # npm lockfile v2/v3
+        for key, entry in data["packages"].items():
+            if not key or entry.get("link"):
+                continue
+            name = entry.get("name") or key.rsplit("node_modules/", 1)[-1]
+            add_version(results, name, entry.get("version"))
+    elif "dependencies" in data:  # npm lockfile v1 has nested resolved records
+        def visit(dependencies: dict) -> None:
+            for name, entry in dependencies.items():
+                add_version(results, name, entry.get("version"))
+                visit(entry.get("dependencies", {}))
+        visit(data["dependencies"])
+    elif data.get("lockfileVersion") not in {1, 2, 3}:
+        raise ValueError("unrecognized npm lockfile")
+
+
+def bun_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> None:
+    # Bun's text lockfile is JSON with optional comments and trailing commas.
+    # Preserve quoted strings while stripping only syntax outside them.
+    strings = r'"(?:[^"\\]|\\.)*"'
+    data = re.sub(strings + r"|//[^\r\n]*|/\*.*?\*/",
+                  lambda m: m[0] if m[0].startswith('"') else "", data, flags=re.S)
+    data = re.sub(strings + r"|,\s*(?=[}\]])",
+                  lambda m: m[0] if m[0].startswith('"') else "", data)
+    packages = json.loads(data)["packages"]
+    for entry in packages.values():
+        if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
+            raise ValueError("unrecognized Bun package record")
+        name, separator, resolved = entry[0].rpartition("@")
+        if separator and name in results:
+            add_version(results, name, resolved)
+
+
+def pnpm_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> None:
+    # Read package resolutions, not the importer dependency specifiers.
+    in_packages = False
+    for line in data.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            in_packages = line.strip() == "packages:"
+            continue
+        if not in_packages or not line.startswith("  ") or line.startswith("   "):
+            continue
+        key = line.strip()
+        match = re.match(r"^(['\"]?)(/?(?:pqbox|llm-connect)[@/][^'\"]+?)\1:(?:\s*\{.*\})?\s*$", key)
+        if match:
+            identifier = match[2].lstrip("/")
+            name, resolved = re.split(r"[@/]", identifier, maxsplit=1)
+            # Peer-dependency suffixes do not change the package version.
+            resolved = re.split(r"[(\_]", resolved, maxsplit=1)[0]
+            add_version(results, name, resolved)
+        elif re.match(r"^['\"]?/?(?:pqbox|llm-connect)[@/]", key):
+            raise ValueError("unrecognized pnpm package record")
+
+
+def yarn_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> None:
+    # Yarn descriptors are version *requests*. Use each entry's resolved version
+    # field, including range selectors and grouped descriptors (Classic/Berry).
+    descriptors: set[str] = set()
+    resolved: str | None = None
+
+    def flush() -> None:
+        for name in descriptors:
+            add_version(results, name, resolved)
+
+    for line in data.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            flush()
+            descriptors = set()
+            resolved = None
+            header = line.strip().removesuffix(":").strip('"\'')
+            for descriptor in header.split(","):
+                descriptor = descriptor.strip().strip('"\'')
+                for name in results:
+                    if descriptor.startswith(name + "@") or ("@npm:" + name + "@") in descriptor:
+                        descriptors.add(name)
+            continue
+        if line.startswith("  ") and not line.startswith("   "):
+            match = re.match(r'^  version(?::\s*|\s+)(.*)$', line)
+            if match:
+                resolved = match[1].strip().strip('"\'')
+    flush()
+
+
 def lock_versions(path: Path) -> dict[str, set[tuple[int, int, int]]]:
     results = {name: set() for name in MINIMUM}
     if path.name == "package-lock.json":
-        packages = json.loads(path.read_text()).get("packages", {})
-        for key, value in packages.items():
-            name = key.rsplit("/", 1)[-1]
-            if name in results and (found := version(value.get("version", ""))):
-                results[name].add(found)
+        npm_versions(json.loads(path.read_text()), results)
     elif path.name in {"Cargo.lock", "uv.lock", "poetry.lock"}:
         for package in tomllib.loads(path.read_text()).get("package", []):
-            name = package.get("name")
-            if name in results and (found := version(package.get("version", ""))):
-                results[name].add(found)
-    elif path.name in {"bun.lock", "pnpm-lock.yaml", "yarn.lock"}:
-        data = path.read_text()
-        for name in MINIMUM:
-            for match in re.finditer(r"(?<![\w-])" + re.escape(name) + r"@(?:npm:)?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)", data):
-                if (found := version(match[1])):
-                    results[name].add(found)
+            add_version(results, package.get("name"), package.get("version"))
+    elif path.name == "bun.lock":
+        bun_versions(path.read_text(), results)
+    elif path.name == "pnpm-lock.yaml":
+        pnpm_versions(path.read_text(), results)
+    elif path.name == "yarn.lock":
+        yarn_versions(path.read_text(), results)
     return results
 
 
 def run(root: Path, requirements: set[str]) -> list[str]:
+    root = root.resolve()
     errors: list[str] = []
     resolved: dict[str, set[tuple[int, int, int]]] = {name: set() for name in MINIMUM}
     for path in files(root):
-        if not path.is_file() or path.name not in {
+        if path.name not in {
             "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
             "Cargo.lock", "uv.lock", "poetry.lock",
         }:
             continue
         try:
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+                raise ValueError("lockfile is not a regular file inside the checkout")
             found = lock_versions(path)
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as error:
             errors.append(f"{path.relative_to(root)}: cannot read lockfile ({type(error).__name__})")
             continue
         for name, versions in found.items():

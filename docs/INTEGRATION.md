@@ -8,6 +8,9 @@ only where a protocol imposes its own cryptography (see
 The rules apply to the Rust crate, the Python package and the npm package alike. The function
 names differ by language; the table below maps them.
 
+For portfolio-wide migration and the pinned consumer lockfile gate, see
+[`PORTFOLIO.md`](PORTFOLIO.md).
+
 - [Decision table](#decision-table)
 - [Shared conventions](#shared-conventions): labels, the context encoding, format versions
 - [Encrypting for a person, device or party](#encrypting-for-a-person-device-or-party)
