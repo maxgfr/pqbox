@@ -13,7 +13,12 @@ fn rng() -> UnwrapErr<getrandom::SysRng> {
 }
 
 // Paranoid keys are exercised by the negative tests and fuzzing; property tests stay fast.
-const SUITES: [Suite; 2] = [Suite::XWing, Suite::Max];
+const SUITES: &[Suite] = &[
+    Suite::XWing,
+    Suite::Max,
+    #[cfg(feature = "suite-hqc")]
+    Suite::Hqc,
+];
 
 fn kem_key(i: usize) -> &'static kem::SecretKey {
     static K: OnceLock<Vec<kem::SecretKey>> = OnceLock::new();
@@ -39,14 +44,14 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
-    fn seal_round_trips(msg in proptest::collection::vec(any::<u8>(), 0..2048), i in 0usize..2) {
+    fn seal_round_trips(msg in proptest::collection::vec(any::<u8>(), 0..2048), i in 0usize..SUITES.len()) {
         let sk = kem_key(i);
         let sealed = seal::seal(sk.public_key(), &msg, &mut rng()).unwrap();
         prop_assert_eq!(&*seal::open_with_policy(sk, &sealed, ALL).unwrap(), &msg);
     }
 
     #[test]
-    fn seal_detects_any_bit_flip(msg in proptest::collection::vec(any::<u8>(), 0..256), pos in any::<usize>(), bit in 0u8..8, i in 0usize..2) {
+    fn seal_detects_any_bit_flip(msg in proptest::collection::vec(any::<u8>(), 0..256), pos in any::<usize>(), bit in 0u8..8, i in 0usize..SUITES.len()) {
         let sk = kem_key(i);
         let mut sealed = seal::seal(sk.public_key(), &msg, &mut rng()).unwrap();
         let i = pos % sealed.len();
@@ -62,7 +67,7 @@ proptest! {
     }
 
     #[test]
-    fn signatures_verify_and_bind_message(msg in proptest::collection::vec(any::<u8>(), 0..512), other in proptest::collection::vec(any::<u8>(), 0..512), i in 0usize..2) {
+    fn signatures_verify_and_bind_message(msg in proptest::collection::vec(any::<u8>(), 0..512), other in proptest::collection::vec(any::<u8>(), 0..512), i in 0usize..SUITES.len()) {
         let sk = sign_key(i);
         let sig = sk.sign(&msg, &mut rng()).unwrap();
         prop_assert!(sk.public_key().verify(&msg, &sig).is_ok());

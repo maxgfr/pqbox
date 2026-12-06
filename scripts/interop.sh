@@ -13,11 +13,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD=1
 if [ "${1:-}" = "--no-build" ]; then BUILD=0; shift; fi
 SUITES=("$@")
-[ ${#SUITES[@]} -gt 0 ] || SUITES=(xwing pqbox-max pqbox-paranoid)
+[ ${#SUITES[@]} -gt 0 ] || SUITES=(xwing pqbox-max pqbox-paranoid pqbox-hqc)
 
 VENV="$ROOT/crates/pqbox-py/.venv"
 if [ "$BUILD" = 1 ]; then
-  cargo build --release -p pqbox-cli --features paranoid --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -p pqbox-cli --features paranoid,suite-hqc --manifest-path "$ROOT/Cargo.toml"
   if [ ! -x "$VENV/bin/python" ]; then
     uv venv "$VENV"
     VIRTUAL_ENV="$VENV" uv pip install maturin

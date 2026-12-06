@@ -1,5 +1,5 @@
 //! `pqbox selftest`: a quick, offline check that this build works, for package managers and
-//! post-install smoke tests. For `pqbox-max` and `xwing` it runs a sealed-box round trip and a
+//! post-install smoke tests. For `pqbox-max`, `xwing` and HQC (if compiled in) it runs a sealed-box round trip and a
 //! signature round trip with fresh keys, checks that a tampered box and a tampered signature are
 //! refused, and replays the frozen known answers embedded in the binary (`selftest_kat.json`, the
 //! same bytes as `crates/pqbox-core/tests/vectors/pqbox/kat.json`).
@@ -13,8 +13,22 @@ use serde_json::{Value, json};
 /// The frozen known answers, embedded at build time.
 const KAT: &str = include_str!("selftest_kat.json");
 
-/// The suites checked: the default and the compat suite (pqbox-paranoid takes seconds to minutes).
-const SUITES: [Suite; 2] = [Suite::Max, Suite::XWing];
+fn kat_for(suite: Suite) -> &'static str {
+    #[cfg(feature = "suite-hqc")]
+    if suite == Suite::Hqc {
+        return include_str!("selftest_hqc_kat.json");
+    }
+    let _ = suite;
+    KAT
+}
+
+/// The suites checked: all but pqbox-paranoid (which takes seconds to minutes).
+const SUITES: &[Suite] = &[
+    Suite::Max,
+    Suite::XWing,
+    #[cfg(feature = "suite-hqc")]
+    Suite::Hqc,
+];
 
 type Check = Result<(), String>;
 type CheckFn = fn(Suite, &Value) -> Check;
@@ -29,9 +43,9 @@ struct Outcome {
 
 /// Runs every check and prints the report (text or JSON). Returns whether all of them passed.
 pub fn run(as_json: bool) -> bool {
-    let kat = serde_json::from_str::<Value>(KAT);
     let mut outcomes = Vec::new();
-    for suite in SUITES {
+    for &suite in SUITES {
+        let kat = serde_json::from_str::<Value>(kat_for(suite));
         let checks: [(&'static str, CheckFn); 3] = [
             ("seal/open round trip, tampered box refused", seal_round_trip),
             ("sign/verify round trip, tampered signature refused", sign_round_trip),
@@ -327,10 +341,9 @@ mod tests {
             return;
         };
         let frozen: Value = serde_json::from_str(&frozen).unwrap();
-        let embedded: Value = serde_json::from_str(KAT).unwrap();
-        let embedded = embedded["suites"].as_array().unwrap();
-        assert_eq!(embedded.len(), SUITES.len());
-        for suite in SUITES {
+        for &suite in SUITES {
+            let embedded: Value = serde_json::from_str(kat_for(suite)).unwrap();
+            let embedded = embedded["suites"].as_array().unwrap();
             let pick = |v: &Value| {
                 v["suites"]
                     .as_array()

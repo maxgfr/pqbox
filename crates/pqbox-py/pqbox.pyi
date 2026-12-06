@@ -8,19 +8,20 @@ Suite policy: the functions that read keys, ciphertexts, signatures or sealed bo
 ``pqbox-max`` objects only, unless other suites are named in their keyword-only
 ``allow_suites`` argument. Anything else raises ``PqboxError`` with code ``"SuiteNotAllowed"``.
 ``xwing`` is for compatibility; ``pqbox-paranoid`` relies on SLH-DSA from a pre-1.0, unaudited
-crate (``slh-dsa`` 0.2.0) and is experimental.
+crate (``slh-dsa`` 0.2.0) and is experimental; ``pqbox-hqc`` is also experimental and uses
+a pinned HQC draft backend.
 """
 
 from typing import Final, Literal, Optional, Sequence, Tuple, Union
 
 __version__: Final[str]
 
-Suite = Literal["xwing", "pqbox-max", "pqbox-paranoid"]
+Suite = Literal["xwing", "pqbox-max", "pqbox-paranoid", "pqbox-hqc"]
 AeadAlgorithm = Literal["xchacha20poly1305", "aes256gcm"]
 HashAlgorithm = Literal["sha256", "sha3-256", "blake3"]
 
 SUITES: Final[Tuple[str, ...]]
-"""The suites compiled into this build: ``("xwing", "pqbox-max", "pqbox-paranoid")`` for the
+"""The suites compiled into this build: ``("xwing", "pqbox-max", "pqbox-paranoid", "pqbox-hqc")`` for the
 published wheels."""
 
 DEFAULT_SUITE: Final[str]
@@ -39,6 +40,7 @@ class PqboxError(ValueError):
 def kem_keygen(suite: Union[Suite, str] = "pqbox-max") -> Tuple[bytes, bytes]:
     """Generate a KEM key pair. Returns ``(public_key, secret_key)``.
 
+    ``"pqbox-hqc"`` is experimental and uses a pinned draft backend.
     ``"pqbox-paranoid"`` key generation takes noticeably longer and yields a 1.3 MB public key.
     """
 

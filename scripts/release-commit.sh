@@ -27,7 +27,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-files=(Cargo.toml Cargo.lock crates/pqbox-cli/Cargo.toml packages/pqbox-js/package.json packages/pqbox-js/package-lock.json)
+files=(Cargo.toml Cargo.lock crates/pqbox-core/fuzz/Cargo.lock crates/pqbox-cli/Cargo.toml packages/pqbox-js/package.json packages/pqbox-js/package-lock.json)
 for f in "${files[@]}"; do
   jq -n --arg path "$f" --rawfile contents <(base64 < "$f" | tr -d '\n') '{path: $path, contents: $contents}'
 done | jq -s . > "$tmp/additions.json"

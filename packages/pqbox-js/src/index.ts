@@ -9,7 +9,7 @@
  * Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
  * `pqbox-max` objects only, unless other suites are listed in their `allowSuites` option; anything
  * else throws a `PqboxError` with code `SuiteNotAllowed`. `xwing` is for compatibility;
- * `pqbox-paranoid` relies on SLH-DSA from a release-candidate crate and is experimental.
+ * `pqbox-paranoid` and `pqbox-hqc` are experimental; HQC uses a pinned draft backend.
  *
  * Secrets handed to or returned by JavaScript live in the JavaScript heap, which cannot be wiped
  * reliably; see THREAT_MODEL.md.
@@ -27,7 +27,7 @@ function decodeBase64(b64: string): Uint8Array {
 wasm.initSync({ module: decodeBase64(wasmBase64) });
 
 /** Every suite, by name. */
-export const SUITES = ["xwing", "pqbox-max", "pqbox-paranoid"] as const;
+export const SUITES = ["xwing", "pqbox-max", "pqbox-paranoid", "pqbox-hqc"] as const;
 /** A cipher suite name. `xwing` is for compatibility only; `pqbox-max` is the default. */
 export type Suite = (typeof SUITES)[number];
 /** The default suite: ML-KEM-1024 + ECDH P-384, ML-DSA-87 + ECDSA P-384. */
@@ -115,7 +115,7 @@ function withPassword<T>(password: string | Uint8Array, f: (pw: Uint8Array) => T
 export interface SuiteOptions {
   /**
    * Suites accepted in addition to `pqbox-max`, which is always accepted. By default only
-   * `pqbox-max` objects are read; `xwing` and `pqbox-paranoid` must be listed here.
+   * `pqbox-max` objects are read; other suites must be listed here.
    */
   allowSuites?: readonly Suite[];
 }

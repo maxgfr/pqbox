@@ -37,7 +37,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 fn vectors() -> Vec<(Suite, Value)> {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(dir().join("kat.json")).unwrap()).unwrap();
     let all = doc["suites"].as_array().unwrap();
-    assert_eq!(all.len(), 3, "one entry per suite");
+    assert_eq!(all.len(), 4, "one entry per suite");
     let out: Vec<_> = all
         .iter()
         .filter_map(|v| Suite::from_name(s(v, "suite")).ok().map(|suite| (suite, v.clone())))

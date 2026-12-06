@@ -7,7 +7,7 @@ import pytest
 import pqbox
 from pqbox import PqboxError
 
-FAST_SUITES = ["xwing", "pqbox-max"]
+FAST_SUITES = ["xwing", "pqbox-max", "pqbox-hqc"]
 # Only pqbox-max is accepted by default; most tests exercise every suite on purpose.
 ALL_SUITES = list(pqbox.SUITES)
 
@@ -29,7 +29,7 @@ def paranoid_sign():
 
 
 def test_constants():
-    assert pqbox.SUITES == ("xwing", "pqbox-max", "pqbox-paranoid")
+    assert pqbox.SUITES == ("xwing", "pqbox-max", "pqbox-paranoid", "pqbox-hqc")
     assert pqbox.DEFAULT_SUITE == "pqbox-max"
     assert isinstance(pqbox.__version__, str)
     assert issubclass(PqboxError, ValueError)
@@ -126,9 +126,9 @@ def test_cross_suite_rejection():
     assert exc.value.code == "WrongKind"
 
 
-@pytest.mark.parametrize("suite", ["xwing", "pqbox-paranoid"])
+@pytest.mark.parametrize("suite", ["xwing", "pqbox-paranoid", "pqbox-hqc"])
 def test_other_suites_must_be_allowed(suite, paranoid_kem, paranoid_sign):
-    if suite == "xwing":
+    if suite != "pqbox-paranoid":
         (pk, sk), (spk, ssk) = pqbox.kem_keygen(suite), pqbox.sign_keygen(suite)
     else:
         (pk, sk), (spk, ssk) = paranoid_kem, paranoid_sign

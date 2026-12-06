@@ -67,10 +67,11 @@ mod suites {
     }
 
     /// Every suite, and whether this build compiles it.
-    const SUITES: [(&str, bool); 3] = [
+    const SUITES: [(&str, bool); 4] = [
         ("xwing", cfg!(feature = "suite-xwing")),
         ("pqbox-max", cfg!(feature = "suite-max")),
         ("pqbox-paranoid", cfg!(feature = "paranoid")),
+        ("pqbox-hqc", cfg!(feature = "suite-hqc")),
     ];
 
     /// The frozen serialized objects of one suite: KEM public key, KEM secret key, KEM
@@ -138,7 +139,7 @@ mod suites {
                 }
             }
         }
-        assert_eq!(Suite::ALL.len(), 3 - compiled_out);
+        assert_eq!(Suite::ALL.len(), SUITES.len() - compiled_out);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! | `xwing` (compat) | ML-DSA-65 + Ed25519 | `COMPSIG-MLDSA65-Ed25519-SHA512` |
 //! | `pqbox-max` (default) | ML-DSA-87 + ECDSA P-384 (SHA-384) | `COMPSIG-MLDSA87-ECDSA-P384-SHA512` |
 //! | `pqbox-paranoid` | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 (SHA-384) | `pqbox/v1/COMPSIG-MLDSA87-SLHDSA-SHAKE256s-ECDSA-P384-SHA512` |
+//! | `pqbox-hqc` | ML-DSA-87 + ECDSA P-384 (SHA-384) | `pqbox/v1/hqc/COMPSIG-MLDSA87-ECDSA-P384-SHA512` |
 //!
 //! The construction follows the IETF composite ML-DSA draft
 //! (draft-ietf-lamps-pq-composite-sigs-19, section 3.2):
@@ -20,7 +21,8 @@
 //! - keys and signatures use pqbox's own header and fixed-length encodings, not ASN.1/X.509;
 //! - the ECDSA signature is the fixed 96-byte `r || s` (IEEE P1363) form, not DER;
 //! - the application context always binds the signer's public key fingerprint;
-//! - `pqbox-paranoid` has no draft counterpart; it adds SLH-DSA with a pqbox-specific label;
+//! - `pqbox-paranoid` adds SLH-DSA; `pqbox-hqc` uses Max signature algorithms with a distinct
+//!   suite-specific label. Both use pqbox-specific labels;
 //! - ML-DSA and SLH-DSA use hedged (randomized) signing; ECDSA uses RFC 6979;
 //! - the ECDSA `s` must be in the lower half of the group order (signing normalizes it, and
 //!   verification refuses the high-`s` twin), and Ed25519 is verified strictly.
@@ -40,6 +42,7 @@
 //! | `xwing` | ML-DSA-65 pk (1952) ‖ Ed25519 pk (32) | ML-DSA seed ξ (32) ‖ Ed25519 seed (32) | ML-DSA-65 sig (3309) ‖ Ed25519 sig (64) |
 //! | `pqbox-max` | ML-DSA-87 pk (2592) ‖ P-384 point (97) | ξ (32) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ ECDSA r‖s (96) |
 //! | `pqbox-paranoid` | ML-DSA-87 pk (2592) ‖ SLH-DSA pk (64) ‖ P-384 point (97) | ξ (32) ‖ SLH-DSA sk (128) ‖ P-384 scalar (48) | ML-DSA-87 sig (4627) ‖ SLH-DSA sig (29792) ‖ ECDSA r‖s (96) |
+//! | `pqbox-hqc` | Same lengths as Max | Same lengths as Max | Same lengths as Max (distinct label and fingerprint) |
 
 #[cfg(feature = "suite-xwing")]
 use ml_dsa::MlDsa65;
@@ -98,6 +101,8 @@ pub fn label(suite: Suite) -> &'static [u8] {
         Suite::XWing => b"COMPSIG-MLDSA65-Ed25519-SHA512",
         #[cfg(feature = "suite-max")]
         Suite::Max => b"COMPSIG-MLDSA87-ECDSA-P384-SHA512",
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => b"pqbox/v1/hqc/COMPSIG-MLDSA87-ECDSA-P384-SHA512",
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => b"pqbox/v1/COMPSIG-MLDSA87-SLHDSA-SHAKE256s-ECDSA-P384-SHA512",
     }
@@ -110,6 +115,8 @@ fn pk_lens(suite: Suite) -> [usize; 3] {
         Suite::XWing => [MLDSA65_PK, 0, ED_PK],
         #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA87_PK, 0, P384_PK],
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => [MLDSA87_PK, 0, P384_PK],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_PK, SLH_PK, P384_PK],
     }
@@ -121,6 +128,8 @@ fn sk_lens(suite: Suite) -> [usize; 3] {
         Suite::XWing => [MLDSA_SEED, 0, ED_SK],
         #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA_SEED, 0, P384_SK],
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => [MLDSA_SEED, 0, P384_SK],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA_SEED, SLH_SK, P384_SK],
     }
@@ -132,6 +141,8 @@ fn sig_lens(suite: Suite) -> [usize; 3] {
         Suite::XWing => [MLDSA65_SIG, 0, ED_SIG],
         #[cfg(feature = "suite-max")]
         Suite::Max => [MLDSA87_SIG, 0, P384_SIG],
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => [MLDSA87_SIG, 0, P384_SIG],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => [MLDSA87_SIG, SLH_SIG, P384_SIG],
     }
@@ -245,6 +256,8 @@ impl PublicKey {
             Suite::XWing => xwing_vk(ml_raw, trad_raw)?,
             #[cfg(feature = "suite-max")]
             Suite::Max => p384_suite_vk(ml_raw, trad_raw)?,
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => p384_suite_vk(ml_raw, trad_raw)?,
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => p384_suite_vk(ml_raw, trad_raw)?,
         };
@@ -572,6 +585,8 @@ impl SecretKey {
             Suite::XWing => raw.extend_from_slice(&*Zeroizing::new(crate::random::<ED_SK, R>(rng))),
             #[cfg(feature = "suite-max")]
             Suite::Max => raw.extend_from_slice(&p384_scalar(rng)[..]),
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => raw.extend_from_slice(&p384_scalar(rng)[..]),
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => raw.extend_from_slice(&p384_scalar(rng)[..]),
         }
@@ -606,6 +621,8 @@ impl SecretKey {
             Suite::XWing => xwing_sk(&xi, trad_raw)?,
             #[cfg(feature = "suite-max")]
             Suite::Max => p384_suite_sk(&xi, trad_raw)?,
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => p384_suite_sk(&xi, trad_raw)?,
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => p384_suite_sk(&xi, trad_raw)?,
         };

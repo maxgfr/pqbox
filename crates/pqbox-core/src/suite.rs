@@ -1,11 +1,13 @@
 //! Cipher suites. One byte in every object header names the suite, so a key, a ciphertext or a
-//! signature can never be used with another suite's algorithms.
+//! signature is interpreted using that suite's algorithms. Max and HQC signatures share raw
+//! layouts but have separate cryptographic domains.
 //!
 //! | Id | Name | KEM | Signature |
 //! |---|---|---|---|
 //! | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519, IETF draft) | ML-DSA-65 + Ed25519 |
 //! | `0x02` | `pqbox-max` (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
 //! | `0x03` | `pqbox-paranoid` (not recommended for new keys) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
+//! | `0x04` | `pqbox-hqc` (experimental) | ML-KEM-1024 + HQC-256 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
 //!
 //! A hybrid stays secure as long as one of its components holds: KEM shared secrets are combined
 //! so that breaking one component is not enough, and every signature in a suite must verify.
@@ -21,15 +23,15 @@
 //! new developments, after structural attacks such as the heuristic key recoveries of
 //! ePrint 2026/1630 and 2026/1984 (not practical against the recommended parameters). Existing
 //! paranoid objects stay readable and usable, with an unchanged format, and the paranoid KEM still
-//! holds as long as ML-KEM-1024 or P-384 holds. Replacing Classic McEliece (with HQC or FrodoKEM)
-//! would change the bytes, so it would need a new suite id.
+//! holds as long as ML-KEM-1024 or P-384 holds. The experimental HQC suite uses a separate id;
+//! it does not modify Paranoid.
 //!
 //! # Suite policy
 //!
 //! Every function that parses or opens an object it did not create (`from_bytes`,
 //! [`crate::seal::open`]) checks the suite in the header against a [`SuitePolicy`]. The default
 //! policy accepts only `pqbox-max`, so an attacker cannot steer an application into the compat
-//! `xwing` suite or into the large paranoid parsers. Each such function has a
+//! `xwing` suite or into the experimental suite parsers. Each such function has a
 //! `*_with_policy` twin for applications that use the other suites on purpose:
 //!
 //! ```
@@ -68,6 +70,11 @@ pub enum Suite {
     /// ML-KEM-1024 or P-384 holds (see the `suite` module documentation).
     #[cfg(feature = "paranoid")]
     Paranoid = 0x03,
+    /// `0x04`: adds HQC-256 to the Max KEM; signatures retain ML-DSA-87 + ECDSA P-384.
+    /// Experimental: pinned to the pre-standard `hqc-kem` release candidate. Requires
+    /// `suite-hqc`, and is never accepted by default.
+    #[cfg(feature = "suite-hqc")]
+    Hqc = 0x04,
 }
 
 /// `pqbox-max`, the default suite (only in builds with the `suite-max` feature).
@@ -84,10 +91,14 @@ const XWING_NAME: &str = "xwing";
 const MAX_NAME: &str = "pqbox-max";
 /// The canonical name of the paranoid suite (known even when it is not compiled in).
 const PARANOID_NAME: &str = "pqbox-paranoid";
+/// Canonical name of the experimental HQC suite.
+const HQC_NAME: &str = "pqbox-hqc";
 
 /// The number of suites compiled into this build.
-const COUNT: usize =
-    cfg!(feature = "suite-xwing") as usize + cfg!(feature = "suite-max") as usize + cfg!(feature = "paranoid") as usize;
+const COUNT: usize = cfg!(feature = "suite-xwing") as usize
+    + cfg!(feature = "suite-max") as usize
+    + cfg!(feature = "paranoid") as usize
+    + cfg!(feature = "suite-hqc") as usize;
 
 impl Suite {
     /// Every suite compiled into this build, in id order.
@@ -98,6 +109,8 @@ impl Suite {
         Suite::Max,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid,
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc,
     ];
 
     /// Parses a suite id.
@@ -105,7 +118,7 @@ impl Suite {
     /// # Errors
     /// [`Error::UnknownSuite`], or [`Error::SuiteNotEnabled`] for the id of a suite this build
     /// does not compile (`0x01` without `suite-xwing`, `0x02` without `suite-max`, `0x03` without
-    /// `paranoid`).
+    /// `paranoid`, `0x04` without `suite-hqc`).
     pub fn from_id(id: u8) -> Result<Self> {
         match id {
             #[cfg(feature = "suite-xwing")]
@@ -120,6 +133,10 @@ impl Suite {
             0x03 => Ok(Self::Paranoid),
             #[cfg(not(feature = "paranoid"))]
             0x03 => Err(Error::SuiteNotEnabled(PARANOID_NAME)),
+            #[cfg(feature = "suite-hqc")]
+            0x04 => Ok(Self::Hqc),
+            #[cfg(not(feature = "suite-hqc"))]
+            0x04 => Err(Error::SuiteNotEnabled(HQC_NAME)),
             other => Err(Error::UnknownSuite(other)),
         }
     }
@@ -140,6 +157,8 @@ impl Suite {
             Self::Max => MAX_NAME,
             #[cfg(feature = "paranoid")]
             Self::Paranoid => PARANOID_NAME,
+            #[cfg(feature = "suite-hqc")]
+            Self::Hqc => HQC_NAME,
         }
     }
 
@@ -153,6 +172,8 @@ impl Suite {
             Self::Max => &["ML-KEM-1024", "ECDH-P384"],
             #[cfg(feature = "paranoid")]
             Self::Paranoid => &["ML-KEM-1024", "Classic-McEliece-8192128", "ECDH-P384"],
+            #[cfg(feature = "suite-hqc")]
+            Self::Hqc => &["ML-KEM-1024", "HQC-256", "ECDH-P384"],
         }
     }
 
@@ -166,6 +187,8 @@ impl Suite {
             Self::Max => &["ML-DSA-87", "ECDSA-P384-SHA384"],
             #[cfg(feature = "paranoid")]
             Self::Paranoid => &["ML-DSA-87", "SLH-DSA-SHAKE-256s", "ECDSA-P384-SHA384"],
+            #[cfg(feature = "suite-hqc")]
+            Self::Hqc => &["ML-DSA-87", "ECDSA-P384-SHA384"],
         }
     }
 
@@ -175,7 +198,8 @@ impl Suite {
         self.id() == 0x01
     }
 
-    /// Parses a suite name: `xwing`, `pqbox-max` (or `max`), `pqbox-paranoid` (or `paranoid`).
+    /// Parses a suite name: `xwing`, `pqbox-max` (or `max`), `pqbox-paranoid` (or `paranoid`),
+    /// or `pqbox-hqc` (or `hqc`).
     ///
     /// # Errors
     /// [`Error::InvalidParams`] for an unknown name, [`Error::SuiteNotEnabled`] for the name of a
@@ -185,6 +209,7 @@ impl Suite {
             "xwing" | "x-wing" => Self::from_id(0x01),
             "pqbox-max" | "max" => Self::from_id(0x02),
             "pqbox-paranoid" | "paranoid" => Self::from_id(0x03),
+            "pqbox-hqc" | "hqc" => Self::from_id(0x04),
             _ => Err(Error::InvalidParams("unknown suite")),
         }
     }
@@ -206,7 +231,7 @@ impl core::str::FromStr for Suite {
 /// The suites that parsing and opening accept.
 ///
 /// The default, [`SuitePolicy::DEFAULT`], accepts only `pqbox-max`. `xwing` (compat) and
-/// `pqbox-paranoid` must be allowed explicitly with [`SuitePolicy::allow`]. Functions that
+/// `pqbox-paranoid` and `pqbox-hqc` must be allowed explicitly with [`SuitePolicy::allow`]. Functions that
 /// create objects from an explicit suite (`generate`, `from_raw`) are not subject to a policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SuitePolicy {
@@ -235,6 +260,8 @@ impl SuitePolicy {
         let p = p.allow(Suite::Max);
         #[cfg(feature = "paranoid")]
         let p = p.allow(Suite::Paranoid);
+        #[cfg(feature = "suite-hqc")]
+        let p = p.allow(Suite::Hqc);
         p
     };
 
@@ -312,7 +339,7 @@ mod tests {
             assert_eq!(Suite::from_name(s.name()).unwrap(), s);
         }
         assert_eq!(Suite::from_id(0), Err(Error::UnknownSuite(0)));
-        assert_eq!(Suite::from_id(4), Err(Error::UnknownSuite(4)));
+        assert_eq!(Suite::from_id(5), Err(Error::UnknownSuite(5)));
         assert!(Suite::from_name("rsa").is_err());
         #[cfg(feature = "suite-max")]
         assert_eq!(Suite::default(), Suite::Max);
@@ -321,6 +348,7 @@ mod tests {
             (1, "xwing", cfg!(feature = "suite-xwing")),
             (2, "pqbox-max", cfg!(feature = "suite-max")),
             (3, "pqbox-paranoid", cfg!(feature = "paranoid")),
+            (4, "pqbox-hqc", cfg!(feature = "suite-hqc")),
         ] {
             if enabled {
                 assert_eq!(Suite::from_id(id).unwrap().name(), name);
@@ -336,7 +364,8 @@ mod tests {
             [
                 cfg!(feature = "suite-xwing"),
                 cfg!(feature = "suite-max"),
-                cfg!(feature = "paranoid")
+                cfg!(feature = "paranoid"),
+                cfg!(feature = "suite-hqc")
             ]
             .into_iter()
             .filter(|e| *e)
@@ -369,6 +398,11 @@ mod tests {
         {
             assert!(!p.allows(Suite::Paranoid));
             assert_eq!(p.suite_from_id(3), Err(Error::SuiteNotAllowed("pqbox-paranoid")));
+        }
+        #[cfg(feature = "suite-hqc")]
+        {
+            assert!(!p.allows(Suite::Hqc));
+            assert_eq!(p.suite_from_id(4), Err(Error::SuiteNotAllowed("pqbox-hqc")));
         }
         assert!(!SuitePolicy::NONE.allows(Suite::Max));
     }

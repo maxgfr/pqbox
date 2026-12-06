@@ -18,13 +18,13 @@ data, against:
 
 The table assumes the remaining components are secure and correctly implemented.
 
-| Break of… | `xwing` (compat) | `pqbox-max` (default) | `pqbox-paranoid` |
-|---|---|---|---|
-| 256-bit elliptic curves (X25519, Ed25519, P-256) | yes (rests on ML-KEM-768 / ML-DSA-65) | yes (P-384 + ML-KEM-1024 / ML-DSA-87) | yes |
-| All elliptic curves, including P-384 (e.g. a quantum computer) | yes (rests on ML-KEM-768 / ML-DSA-65) | yes (rests on ML-KEM-1024 / ML-DSA-87) | yes |
-| Module lattices (ML-KEM, ML-DSA) | no (falls back to X25519 / Ed25519 only) | no (falls back to P-384 only) | yes (Classic McEliece, SLH-DSA, P-384) |
-| Lattices **and** elliptic curves together | no | no | yes (Classic McEliece, SLH-DSA) |
-| SHA-3 / SHAKE (all combiners use SHA3-256) | no | no | no |
+| Break of… | `xwing` (compat) | `pqbox-max` (default) | `pqbox-paranoid` | `pqbox-hqc` (experimental) |
+|---|---|---|---|---|
+| 256-bit elliptic curves (X25519, Ed25519, P-256) | yes (rests on ML-KEM-768 / ML-DSA-65) | yes (P-384 + ML-KEM-1024 / ML-DSA-87) | yes | yes |
+| All elliptic curves, including P-384 (e.g. a quantum computer) | yes (rests on ML-KEM-768 / ML-DSA-65) | yes (rests on ML-KEM-1024 / ML-DSA-87) | yes | yes |
+| Module lattices (ML-KEM, ML-DSA) | no (falls back to X25519 / Ed25519 only) | no (falls back to P-384 only) | yes (Classic McEliece, SLH-DSA, P-384) | KEM: HQC-256 + P-384; signatures: P-384 only |
+| Lattices **and** elliptic curves together | no | no | yes (Classic McEliece, SLH-DSA) | KEM: HQC-256 only, if secure; signatures: no |
+| SHA-3 / SHAKE (all combiners use SHA3-256) | no | no | no | no |
 
 About the NSA advisory of December 2, 2026 (PP-26-4956):
 
@@ -36,7 +36,7 @@ About the NSA advisory of December 2, 2026 (PP-26-4956):
 The advisory does not say that 256-bit curves are broken. Some cryptographers infer a classical
 weakness from it, but no attack has been published. pqbox therefore:
 
-- uses P-384 as the classical half of its default and paranoid suites;
+- uses P-384 as the classical half of its default and experimental suites;
 - keeps X25519/Ed25519 only in the `xwing` compat suite, whose security rests on ML-KEM-768 and
   ML-DSA-65.
 
@@ -44,6 +44,22 @@ weakness from it, but no attack has been published. pqbox therefore:
 
 What the published research of 2026 on ML-KEM, ML-DSA and X-Wing means for pqbox. The Classic
 McEliece results are covered with `pqbox-paranoid` below.
+
+### Joint statement on undisclosed cryptographic weaknesses (December 5, 2026)
+
+In their [joint statement](https://openai.com/index/joint-statement-recent-advances-cryptography/),
+OpenAI and Anthropic say they independently found weaknesses in the mathematics behind some
+cryptography deployed on the internet. The statement describes findings distinct from the
+published lattice papers below and says the NIST post-quantum standards are unaffected. It does
+not identify the affected algorithms or disclose methods, so it is not evidence that any
+particular curve (including P-384), RSA parameter set, or pqbox suite has been broken.
+
+[NIST's December 3 statement](https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security)
+likewise maintains confidence in its PQC standards while urging accelerated migration.
+For pqbox this supports retaining Max as the recommended default, treating the classical
+component as defense in depth, and evaluating diversification across PQ families without
+silently changing existing formats or claiming the experimental HQC draft is covered by those
+assurances.
 
 ### Quantum algorithms for module lattices (November 30, 2026)
 
@@ -88,8 +104,8 @@ What this means for pqbox:
   quantum computer would break P-384: the "Module lattices" row above holds only for a classical
   break.
 - `xwing` (ML-KEM-768, ML-DSA-65) stays a compat suite, never the default.
-- pqbox has no cross-family suite to recommend today: `pqbox-paranoid` was meant to be one, but
-  see the Classic McEliece caveat below.
+- pqbox has no production-ready cross-family suite to recommend today: `pqbox-hqc` is
+  experimental (pinned draft backend), and `pqbox-paranoid` has the Classic McEliece caveat below.
 - Every object carries its suite id, so a new suite (other parameters or algorithms) can be added
   next to the existing ones without breaking them.
 
@@ -103,7 +119,7 @@ What this means for pqbox:
 | [ePrint 2026/2137](https://eprint.iacr.org/2026/2137) | One power trace of ML-KEM key generation (pqm4 on a Cortex-M4) leaks enough of the secret to recover it | Out of scope: power analysis |
 | [ePrint 2026/1344](https://eprint.iacr.org/2026/1344) | One fault in the challenge sampling of **deterministic** ML-DSA (and HAETAE) recovers the signing key | Physical fault injection, out of scope; pqbox signs in hedged mode, not deterministic |
 
-- **Full ciphertext comparison** (2026/1682). `pqbox-max` and `pqbox-paranoid` decapsulate
+- **Full ciphertext comparison** (2026/1682). Max, Paranoid and HQC decapsulate
   ML-KEM-1024 with `libcrux-ml-kem`'s portable code, whatever features the build enables (no SIMD
   code is compiled). Its decapsulation compares every byte of the received and re-encrypted
   ciphertexts in one constant-time loop (`compare` in `constant_time_ops.rs`, whose F*
@@ -143,6 +159,7 @@ Sizes are serialized objects, header included. Timings are criterion medians fro
 | `xwing` | 1,222 B | 38 B | 1,126 B | 1,166 B | 1,990 B | 70 B | 3,379 B |
 | `pqbox-max` | 1,671 B | 118 B | 1,671 B | 1,711 B | 2,695 B | 86 B | 4,729 B |
 | `pqbox-paranoid` | 1,359,495 B | 1,372,094 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
+| `pqbox-hqc` | 8,908 B | 150 B | 16,092 B | 16,132 B | 2,695 B | 86 B | 4,729 B |
 
 | Suite | KEM keygen | Encapsulate | Decapsulate | Seal 1 KiB | Open 1 KiB | Sign keygen | Sign | Verify |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -167,7 +184,18 @@ structural attacks such as the heuristic key recoveries of
 None is practical, but the "lattices" rows of the table above assume Classic McEliece holds, which
 is no longer a safe assumption for keys made today. Existing paranoid objects stay readable and
 usable (the format does not change), and the paranoid KEM still holds as long as ML-KEM-1024 or
-P-384 holds. A replacement (HQC or FrodoKEM) would need a new suite id.
+P-384 holds. The experimental HQC suite has its own id, leaving Paranoid unchanged.
+
+**Experimental HQC (`0x04`).** The `suite-hqc` feature adds HQC-256 to the Max KEM, using
+RustCrypto's pinned `hqc-kem` 0.1.0-rc.0 draft implementation. It aims to retain confidentiality
+if the lattice and classical components no longer hold, assuming HQC and the combiner remain
+secure. This is not a claim that HQC is standardized, independently audited, or a production
+replacement for Max. The combiner binds the three shared secrets and hashes of the full raw
+public key and ciphertext under its own label. Signatures retain ML-DSA-87 + ECDSA P-384 and
+therefore gain no cross-PQ-family protection. Their label and serialized-key fingerprint differ
+from Max to prevent cross-suite signature verification. Only explicit opt-in enables reading
+HQC objects, and a future incompatible backend or specification must have a new suite id.
+Timings for this new suite have not yet been benchmarked.
 
 **What `pqbox-paranoid` was meant for** (prefer `pqbox-max` for new keys):
 
@@ -234,12 +262,13 @@ For everything else, use `pqbox-max`.
     correctness of most of its code but not constant time or its `ind_cpa` and sampling modules
     ([docs/BACKENDS.md](docs/BACKENDS.md));
   - `slh-dsa` (RustCrypto);
+  - `hqc-kem` (RustCrypto, pinned release candidate);
   - `classic-mceliece-rust`, a community crate.
 
   pqbox has not been audited either. A bug in any of them can void the guarantees above. Hybrids
   limit the damage for KEMs and signatures, because one broken component is not enough, but they
   do not fix a broken implementation of the combiner or the framing.
-- **Custom combiners.** The `pqbox-max` and `pqbox-paranoid` KEM combiners are modeled on X-Wing
+- **Custom combiners.** The Max, Paranoid and HQC KEM combiners are modeled on X-Wing
   but are not standardized and have no published security proof. X-Wing's proof relies on
   properties of ML-KEM and X25519 that do not carry over verbatim to P-384 or Classic McEliece.
   That is why the paranoid combiner also hashes both post-quantum ciphertexts. Only the `xwing`
@@ -248,7 +277,7 @@ For everything else, use `pqbox-max`.
   representative, but deviate from it:
   - pqbox's own encodings, and a fixed-length ECDSA `r‖s` instead of DER;
   - a key fingerprint bound in the context;
-  - a pqbox-only label for `pqbox-paranoid`.
+  - distinct pqbox-only labels for Paranoid and HQC.
 
   They do not interoperate with X.509 composite implementations.
 - **No sender authentication in sealed boxes.** Anyone with the recipient's public key can seal.

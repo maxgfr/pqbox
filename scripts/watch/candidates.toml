@@ -33,9 +33,9 @@ candidates = []
 
 [[primitive]]
 name = "HQC"
-# Watched as a possible replacement for Classic McEliece in a future suite (a new suite id).
-current = ""
-candidates = ["hqc-kem"]
+# Experimental suite pins the RC; the pinned-dependency watch flags future stable releases.
+current = "hqc-kem"
+candidates = []
 # Any crate whose name contains this, found by a crates.io search, is a candidate; a new one
 # raises an alert.
 search = "hqc"

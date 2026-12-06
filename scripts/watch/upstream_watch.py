@@ -315,13 +315,13 @@ def check_candidates(report: Report, cio: CratesIo, previous_hqc: list[str] | No
         names = current + [c for c in prim.get("candidates", []) if c not in current]
         if prim.get("search"):
             found = cio.search(prim["search"])
-            known = set(previous_hqc if previous_hqc is not None else []) | set(prim.get("candidates", []))
+            known = set(previous_hqc if previous_hqc is not None else []) | set(prim.get("candidates", [])) | set(current)
             for name in found:
                 if name not in names:
                     names.append(name)
                 if previous_hqc is not None and name not in known:
                     report.alert(f"new:{prim['name']}:{name}", f"New {prim['name']} crate on crates.io: `{name}`.")
-            report.known_hqc = sorted(set(found) | set(prim.get("candidates", [])))
+            report.known_hqc = sorted(set(found) | set(prim.get("candidates", [])) | set(current))
         lines += [
             "",
             f"### {prim['name']}",

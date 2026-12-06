@@ -7,7 +7,7 @@ Report vulnerabilities privately through GitHub's
 not open a public issue. Include:
 
 - the affected component (Rust core, CLI, Python or JavaScript package) and version;
-- the suite involved (`xwing`, `pqbox-max`, `pqbox-paranoid`), if any;
+- the suite involved (`xwing`, `pqbox-max`, `pqbox-paranoid`, `pqbox-hqc`), if any;
 - a description and, ideally, a minimal reproduction.
 
 You will get an acknowledgement within a few days. Fixes are released as patch versions on
@@ -15,7 +15,7 @@ crates.io, PyPI and npm at the same time, with an advisory once users can upgrad
 
 ## Supported versions
 
-Only the latest released version receives security fixes until 1.0.
+Only the latest released version receives security fixes.
 
 ## Scope
 

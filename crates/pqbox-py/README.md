@@ -34,7 +34,8 @@ key = pqbox.password_derive_key("correct horse battery staple", salt)  # 32 byte
 ```
 
 Suites: `"xwing"` (compat only), `"pqbox-max"` (default), `"pqbox-paranoid"` (adds Classic McEliece
-and SLH-DSA; large keys; experimental: `slh-dsa` is a pre-1.0, unaudited crate). Errors raise
+and SLH-DSA; large keys; experimental: `slh-dsa` is a pre-1.0, unaudited crate), and `"pqbox-hqc"` (experimental ML-KEM-1024 + HQC-256 + P-384 KEM,
+pinned draft backend; signatures as in Max with a separate domain). Errors raise
 `pqbox.PqboxError` (a `ValueError`) with a `code` attribute.
 
 The functions that read keys, ciphertexts, signatures or sealed boxes accept `"pqbox-max"` objects

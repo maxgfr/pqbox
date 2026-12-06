@@ -21,16 +21,18 @@ format versions, key storage, and an audit checklist.
 ## Suites
 
 Every key, ciphertext, sealed box and signature records its suite in its header, so objects from
-different suites can never be mixed.
+different suites are not accepted together. Max and HQC share the raw signing-key layout,
+but their signatures bind the suite-specific label and serialized public-key fingerprint.
 
 | Id | Name | KEM | Signature | Use it for |
 |---|---|---|---|---|
 | `0x02` | **`pqbox-max`** (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 (SHA-384) | Everything, unless you have a reason below |
 | `0x03` | `pqbox-paranoid` (experimental, not recommended for new keys) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 | Reading and using existing paranoid keys and archives. Not for new keys: see [Classic McEliece](#classic-mceliece-not-recommended-for-new-keys) |
+| `0x04` | `pqbox-hqc` (experimental, opt-in) | ML-KEM-1024 + HQC-256 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 (SHA-384) | Evaluate code-based KEM diversity; not for production yet |
 | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519) | ML-DSA-65 + Ed25519 | Interop with X-Wing tooling such as hush. Never the default |
 
 **Suite policy.** The functions that read keys, ciphertexts, signatures and sealed boxes accept
-`pqbox-max` objects only. `xwing` and `pqbox-paranoid` objects are refused with
+`pqbox-max` objects only. Other suites are refused with
 `SuiteNotAllowed` unless the caller allows their suite explicitly, so an attacker cannot steer a
 caller onto a suite it did not choose (for instance by handing over an `xwing` public key):
 
@@ -51,6 +53,18 @@ wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the WebAssembly module 
 before wasm-bindgen). The other suites and Argon2id have cargo features too, on by default: see
 [Choosing features](#choosing-features).
 
+**The `suite-hqc` feature.** HQC was [selected by NIST in 2025](https://csrc.nist.gov/news/2025/hqc-announced-as-a-4th-round-selection) as a second, code-based KEM
+family. The RustCrypto implementation is still a release candidate
+([hqc-kem 0.1.0-rc.0](https://crates.io/crates/hqc-kem/0.1.0-rc.0)), tied to the draft and its
+reference implementation. We expose it for evaluation only, under its own suite id `0x04`.
+Enable it in Rust or the CLI with `--features suite-hqc`; Python wheels and npm builds include
+it, but reading its objects requires explicit permission even there. The signing algorithms
+are the same as Max with a separate signature domain; HQC adds diversity to **encryption,
+not signatures**. The default stays `pqbox-max`. A backend or specification change that
+changes these bytes must use a new suite id, not reinterpret existing objects. The HQC
+combiner and this backend have not been independently audited; do not rely on them for
+production or long-lived archives yet.
+
 #### Classic McEliece: not recommended for new keys
 
 BSI's [Notes on recent developments concerning Classic McEliece](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html)
@@ -66,7 +80,7 @@ recommended parameter sets, and BSI expects further progress. For pqbox:
   holds. What Classic McEliece no longer reliably adds is protection against a break of lattices.
   The paranoid signatures (SLH-DSA) are not affected.
 - Replacing Classic McEliece with HQC or FrodoKEM, which BSI recommends instead, would change the
-  bytes, so it would need a new suite id. The `0x03` suite stays as it is.
+  bytes. The separate experimental HQC suite uses `0x04`; the `0x03` suite stays as it is.
 
 **Hybrid rationale.** A hybrid stays secure as long as one of its components holds. KEM shared
 secrets go through a combiner, so recovering the session key means breaking every component.
@@ -86,19 +100,21 @@ A composite signature verifies only if every component signature verifies.
 - `xwing` exists only for compatibility. Its classical half is a 256-bit curve, so treat its
   security as resting entirely on ML-KEM-768 and ML-DSA-65.
 
-The `pqbox-max` and `pqbox-paranoid` KEM combiners are modeled on X-Wing but are **not**
+The Max, Paranoid and experimental HQC KEM combiners are modeled on X-Wing but are **not**
 IETF-standardized:
 
 ```text
 pqbox-max:      ss = SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")
 pqbox-paranoid: ss = SHA3-256(ss_mlkem ‖ ss_mceliece ‖ ss_p384 ‖ ct_p384 ‖ pk_p384
                               ‖ SHA3-256(ct_mlkem) ‖ SHA3-256(ct_mceliece) ‖ "pqbox/v1/kem-paranoid")
+pqbox-hqc:      ss = SHA3-256(ss_mlkem ‖ ss_hqc ‖ ss_p384 ‖ SHA3-256(raw_pk)
+                              ‖ SHA3-256(raw_ct) ‖ "pqbox/v1/kem-hqc")
 ```
 
 Signatures follow the IETF composite ML-DSA draft (draft-ietf-lamps-pq-composite-sigs-19): the
 message representative is `"CompositeAlgorithmSignatures2025" ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)`,
-using the draft's labels for `xwing` and `pqbox-max` and a pqbox-specific label for
-`pqbox-paranoid`. The deviations are documented in [`sign.rs`](crates/pqbox-core/src/sign.rs):
+using the draft's labels for `xwing` and `pqbox-max` and distinct pqbox-specific labels for
+`pqbox-paranoid` and `pqbox-hqc`. The deviations are documented in [`sign.rs`](crates/pqbox-core/src/sign.rs):
 pqbox's own encodings instead of ASN.1, a fixed-length low-`s` ECDSA `r‖s`, and the signer's key
 fingerprint bound in `ctx`.
 
@@ -112,9 +128,10 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-1024 (FIPS 203), in `pqbox-max` and `pqbox-paranoid` | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
+| KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
 | KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
+| KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.0 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
@@ -132,13 +149,14 @@ Symmetric keys are always 256-bit.
 
 Sizes are of serialized objects and include the 6-byte header. Timings are medians from
 `cargo bench -p pqbox` (criterion, release build) on an Apple M5 laptop (rustc 1.99.0); they
-show orders of magnitude, not guarantees.
+show orders of magnitude, not guarantees. HQC timings have not yet been benchmarked.
 
 | Suite | KEM public key | KEM secret key | KEM ciphertext | Sealed-box overhead | Signing public key | Signing secret key | Signature |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `xwing` | 1,222 B | 38 B | 1,126 B | 1,166 B | 1,990 B | 70 B | 3,379 B |
 | `pqbox-max` | 1,671 B | 118 B | 1,671 B | 1,711 B | 2,695 B | 86 B | 4,729 B |
 | `pqbox-paranoid` | 1,359,495 B | 1,372,094 B | 1,879 B | 1,919 B | 2,759 B | 214 B | 34,521 B |
+| `pqbox-hqc` | 8,908 B | 150 B | 16,092 B | 16,132 B | 2,695 B | 86 B | 4,729 B |
 
 | Suite | KEM keygen | Encapsulate | Decapsulate | Seal 1 KiB | Open 1 KiB | Sign keygen | Sign | Verify |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -154,8 +172,8 @@ XChaCha20-Poly1305 62 µs, AES-256-GCM 14 µs, SHA-256 20 µs, SHA3-256 59 µs, 
 ## Install
 
 ```sh
-cargo add pqbox                   # Rust library: every suite but pqbox-paranoid (see Choosing features)
-cargo install --locked pqbox-cli  # `pqbox` command (add `--features paranoid` for pqbox-paranoid)
+cargo add pqbox                   # Rust library: default suites (see Choosing features)
+cargo install --locked pqbox-cli  # `pqbox` command (optional: --features paranoid,suite-hqc)
 pip install pqbox                 # Python ≥ 3.10, every suite
 npm install pqbox                 # Node ≥ 20, browsers, every suite
 ```
@@ -188,7 +206,7 @@ gh attestation verify pqbox-aarch64-apple-darwin -R maxgfr/pqbox
 ### Choosing features
 
 The `pqbox` crate compiles each suite, and Argon2id, behind a cargo feature, so an application
-builds and audits only the crates it uses. The default is everything except `pqbox-paranoid`,
+builds and audits only the crates it uses. The default excludes the experimental suites `pqbox-paranoid` and `pqbox-hqc`,
 which is what every release before 1.2 compiled: `pqbox = "1.2"` behaves as before.
 
 | Feature | Default | Adds | Crates it brings in |
@@ -197,6 +215,7 @@ which is what every release before 1.2 compiled: `pqbox = "1.2"` behaves as befo
 | `suite-xwing` | yes | `xwing` (compat) sealed boxes, KEM and signatures | `x-wing` (`ml-kem`), `ml-dsa`, `x25519-dalek`, `ed25519-dalek` |
 | `password` | yes | `password`: Argon2id hashing and key derivation | `argon2` |
 | `paranoid` | no | `pqbox-paranoid`; implies `suite-max` | `classic-mceliece-rust`, `slh-dsa` |
+| `suite-hqc` | no | experimental `pqbox-hqc`; implies `suite-max` | `hqc-kem` |
 
 Always compiled, whatever the features: `aead` (XChaCha20-Poly1305, AES-256-GCM), `kdf`
 (HKDF-SHA-256, HMAC-SHA-256), `hash` (SHA-256, SHA3-256, BLAKE3), `format`, `ct_eq` and `Error`.
@@ -228,8 +247,8 @@ feature `suite-xwing`)``), whatever the `SuitePolicy`; it is never read as anoth
 explicitly), and `Suite` has no `Default`.
 
 The CLI, the Python wheels and the npm package are full distributions and keep every default
-feature. The wheels and the npm package also include `pqbox-paranoid`; the CLI includes it when
-built with `--features paranoid`.
+feature. The wheels and npm package also include the experimental suites; the CLI includes them with
+`--features paranoid,suite-hqc`.
 
 ## Examples
 
@@ -342,7 +361,7 @@ pqbox keygen sign -o release
 pqbox sign --key release.sec -i dist.tar -o dist.tar.sig
 pqbox verify --key release.pub --sig dist.tar.sig -i dist.tar   # exit 0 if valid, 1 if not
 
-# Other suites must be allowed when their objects are read (paranoid needs `--features paranoid`).
+# Other suites must be allowed when their objects are read (experimental Rust/CLI suites also need their feature).
 pqbox keygen kem --suite xwing -o legacy
 pqbox seal --allow-suite xwing --to legacy.pub -i secret.txt -o secret.box
 
@@ -353,7 +372,7 @@ pqbox selftest            # offline, well under a second; exit 0 if every check 
 pqbox selftest --json
 ```
 
-`selftest` runs a seal/open and a sign/verify round trip for `pqbox-max` and `xwing`, checks that
+`selftest` runs a seal/open and a sign/verify round trip for `pqbox-max`, `xwing` and `pqbox-hqc` (when compiled in), checks that
 a tampered box and a tampered signature are refused, and replays the frozen known answers built
 into the binary (the `xwing` and `pqbox-max` entries of
 [`tests/vectors/pqbox/kat.json`](crates/pqbox-core/tests/vectors/pqbox/kat.json)).
@@ -376,7 +395,8 @@ reject unknown versions with `UnsupportedVersion`, so future versions can be add
 objects stay readable. Version 2 is the first released format; the pre-release version 1 is not
 read. A `pqbox-paranoid` KEM secret key ends with the fingerprint (SHA3-256) of its whole public
 key, checked when it is parsed, so an embedded McEliece public key that does not belong to the key
-is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/src/format.rs),
+is refused. The HQC KEM secret key stores a 32-byte HQC seed instead of the expanded key;
+its deterministic expansion is pinned to the draft backend. The body layouts are documented in [`format.rs`](crates/pqbox-core/src/format.rs),
 [`kem.rs`](crates/pqbox-core/src/kem.rs), [`sign.rs`](crates/pqbox-core/src/sign.rs) and
 [`seal.rs`](crates/pqbox-core/src/seal.rs).
 
@@ -386,6 +406,7 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
   - X-Wing draft vectors;
   - IETF LAMPS ML-KEM/ML-DSA examples;
   - NIST ACVP SLH-DSA-SHAKE-256s;
+  - HQC-256 reference vector (draft backend, hashed large outputs);
   - Wycheproof for XChaCha20-Poly1305, AES-GCM, HKDF, HMAC, Ed25519, X25519, ECDH and ECDSA P-384, ML-KEM (key generation, decapsulation, and encapsulation through pqbox's own key parser) and ML-DSA (verification and signing);
   - the RFC vectors.
 - Frozen pqbox known answers for the combiners, sealed boxes and composite signatures of every suite, generated once and checked in Rust, Python and JavaScript.
@@ -397,7 +418,7 @@ is refused. The body layouts are documented in [`format.rs`](crates/pqbox-core/s
 
 ## Security notes
 
-- **The post-quantum crates are not independently audited.** `ml-kem`, `ml-dsa`, `x-wing` and
+- **The post-quantum crates are not independently audited.** `ml-kem`, `ml-dsa`, `x-wing`, `hqc-kem` and
   `slh-dsa` come from RustCrypto, which has not had them audited, and
   `classic-mceliece-rust` is a community crate. `libcrux-ml-kem` (ML-KEM-1024) is partly formally
   verified (panic freedom and functional correctness of most of its code, not constant time; see
@@ -454,9 +475,10 @@ ML-KEM-1024 to libcrux.
 
 | Crate | Purpose | Repository | crates.io | Implements |
 |---|---|---|---|---|
-| `libcrux-ml-kem` | ML-KEM-1024 (`pqbox-max`, `pqbox-paranoid`), portable build; formally verified with [hax](https://github.com/cryspen/hax) and F* ([verification status](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/verification_status.md)) | [cryspen/libcrux](https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem) | [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
+| `libcrux-ml-kem` | ML-KEM-1024 (Max, Paranoid, HQC), portable build; formally verified with [hax](https://github.com/cryspen/hax) and F* ([verification status](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/verification_status.md)) | [cryspen/libcrux](https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem) | [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
 | `ml-kem` | ML-KEM-768 (inside X-Wing) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | [ml-kem](https://crates.io/crates/ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
 | `x-wing` | X-Wing KEM (`xwing` suite) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/x-wing) | [x-wing](https://crates.io/crates/x-wing) | [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) |
+| `hqc-kem` | Experimental HQC-256 | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/hqc-kem) | [hqc-kem](https://crates.io/crates/hqc-kem) | HQC draft |
 | `classic-mceliece-rust` | Classic McEliece 8192128 (`paranoid`) | [Colfenor/classic-mceliece-rust](https://github.com/Colfenor/classic-mceliece-rust) | [classic-mceliece-rust](https://crates.io/crates/classic-mceliece-rust) | [Classic McEliece NIST submission](https://classic.mceliece.org/nist.html) |
 | `ml-dsa` | ML-DSA-65 / ML-DSA-87 | [RustCrypto/signatures](https://github.com/RustCrypto/signatures/tree/master/ml-dsa) | [ml-dsa](https://crates.io/crates/ml-dsa) | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) |
 | `slh-dsa` | SLH-DSA-SHAKE-256s (`paranoid`) | [RustCrypto/signatures](https://github.com/RustCrypto/signatures/tree/master/slh-dsa) | [slh-dsa](https://crates.io/crates/slh-dsa) | [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) |
@@ -480,7 +502,7 @@ ML-KEM-1024 to libcrux.
 The composite signatures follow
 [draft-ietf-lamps-pq-composite-sigs-19](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/19/)
 (since published as [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073)); the `pqbox-max` and
-`pqbox-paranoid` KEM combiners are pqbox's own (see [Suites](#suites)).
+`pqbox-paranoid` and `pqbox-hqc` KEM combiners are pqbox's own (see [Suites](#suites)).
 
 ### CLI and bindings
 

@@ -5,8 +5,9 @@
 //! | `xwing` (compat) | X-Wing: ML-KEM-768 + X25519 (`x-wing` crate) | X-Wing's own (IETF draft) |
 //! | `pqbox-max` (default) | ML-KEM-1024 (`libcrux-ml-kem`, portable) + ECDH P-384 (`p384`) | `SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")` |
 //! | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 (`classic-mceliece-rust`) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_mceliece ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ SHA3-256(ct_mlkem) ‖ SHA3-256(ct_mceliece) ‖ "pqbox/v1/kem-paranoid")` |
+//! | `pqbox-hqc` (experimental) | ML-KEM-1024 + HQC-256 (`hqc-kem` 0.1.0-rc.0) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_hqc ‖ ss_p384 ‖ SHA3-256(raw_pk) ‖ SHA3-256(raw_ct) ‖ "pqbox/v1/kem-hqc")` |
 //!
-//! The `pqbox-max` and `pqbox-paranoid` combiners are modeled on X-Wing but are not
+//! The custom pqbox combiners are modeled on X-Wing but are not
 //! IETF-standardized. No post-quantum algorithm is implemented here: only the combiners.
 //!
 //! ML-KEM-1024 comes from Cryspen's formally verified `libcrux-ml-kem`, always through its
@@ -22,7 +23,9 @@
 //! | `xwing` | X-Wing key (1216) | X-Wing seed (32) | X-Wing ciphertext (1120) |
 //! | `pqbox-max` | ML-KEM-1024 ek (1568) ‖ P-384 point (97, uncompressed SEC1) | ML-KEM seed d‖z (64) ‖ P-384 scalar (48) | ML-KEM ct (1568) ‖ P-384 ephemeral point (97) |
 //! | `pqbox-paranoid` | ML-KEM ek (1568) ‖ McEliece pk (1357824) ‖ P-384 point (97) | ML-KEM seed (64) ‖ McEliece sk (14120) ‖ P-384 scalar (48) ‖ McEliece pk (1357824) ‖ public key fingerprint (32) | ML-KEM ct (1568) ‖ McEliece ct (208) ‖ P-384 point (97) |
+//! | `pqbox-hqc` | ML-KEM ek (1568) ‖ HQC ek (7237) ‖ P-384 point (97) | ML-KEM seed (64) ‖ HQC seed (32) ‖ P-384 scalar (48) | ML-KEM ct (1568) ‖ HQC ct (14421) ‖ P-384 point (97) |
 //!
+//! The HQC seed reconstructs the entire HQC keypair using the pinned draft backend.
 //! The paranoid secret key embeds the McEliece public key, which cannot be cheaply recomputed
 //! from the McEliece secret key, followed by the fingerprint of the whole public key
 //! ([`PublicKey::fingerprint`]: SHA3-256 of its serialized form, every component included).
@@ -35,6 +38,8 @@
 //! cannot be checked this way; a corrupted McEliece secret key makes `open` fail with
 //! [`Error::Decrypt`].)
 
+#[cfg(feature = "suite-hqc")]
+use hqc_kem::hqc256;
 #[cfg(feature = "suite-max")]
 use libcrux_ml_kem::mlkem1024::{MlKem1024Ciphertext, MlKem1024PrivateKey, MlKem1024PublicKey, portable as mlkem1024};
 #[cfg(feature = "suite-max")]
@@ -81,6 +86,20 @@ pub const FINGERPRINT_LEN: usize = 32;
 pub const LABEL_MAX: &[u8] = b"pqbox/v1/kem-max";
 /// Combiner label of `pqbox-paranoid`.
 pub const LABEL_PARANOID: &[u8] = b"pqbox/v1/kem-paranoid";
+/// HQC-256 public key length (pinned draft).
+pub const HQC256_EK_LEN: usize = 7237;
+/// HQC-256 ciphertext length (pinned draft).
+pub const HQC256_CT_LEN: usize = 14421;
+/// HQC deterministic key generation seed length.
+pub const HQC_SEED_LEN: usize = 32;
+/// Combiner label of the experimental `pqbox-hqc` suite.
+pub const LABEL_HQC: &[u8] = b"pqbox/v1/kem-hqc";
+#[cfg(feature = "suite-hqc")]
+const _: () = assert!(
+    HQC256_EK_LEN == hqc256::PUBLIC_KEY_SIZE
+        && HQC256_CT_LEN == hqc256::CIPHERTEXT_SIZE
+        && SHARED_SECRET_LEN == hqc256::SHARED_SECRET_SIZE
+);
 
 /// Raw public key length for a suite.
 #[must_use]
@@ -92,6 +111,8 @@ pub fn public_key_len(suite: Suite) -> usize {
         Suite::Max => MLKEM1024_EK_LEN + P384_POINT_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_EK_LEN + MCELIECE_PK_LEN + P384_POINT_LEN,
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => MLKEM1024_EK_LEN + HQC256_EK_LEN + P384_POINT_LEN,
     }
 }
 
@@ -105,6 +126,8 @@ pub fn secret_key_len(suite: Suite) -> usize {
         Suite::Max => MLKEM_SEED_LEN + P384_SCALAR_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM_SEED_LEN + MCELIECE_SK_LEN + P384_SCALAR_LEN + MCELIECE_PK_LEN + FINGERPRINT_LEN,
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => MLKEM_SEED_LEN + HQC_SEED_LEN + P384_SCALAR_LEN,
     }
 }
 
@@ -118,6 +141,8 @@ pub fn ciphertext_len(suite: Suite) -> usize {
         Suite::Max => MLKEM1024_CT_LEN + P384_POINT_LEN,
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => MLKEM1024_CT_LEN + MCELIECE_CT_LEN + P384_POINT_LEN,
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => MLKEM1024_CT_LEN + HQC256_CT_LEN + P384_POINT_LEN,
     }
 }
 
@@ -193,6 +218,12 @@ enum PkInner {
     XWing(Box<x_wing::EncapsulationKey>),
     #[cfg(feature = "suite-max")]
     Max { ml: Box<MlEk>, ec: p384::PublicKey },
+    #[cfg(feature = "suite-hqc")]
+    Hqc {
+        ml: Box<MlEk>,
+        hqc: Box<hqc256::EncapsulationKey>,
+        ec: p384::PublicKey,
+    },
     #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlEk>,
@@ -294,6 +325,20 @@ impl PublicKey {
                     ec: p384_point(ec)?,
                 }
             }
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => {
+                let [ml, hqc, ec] = fields(raw, [MLKEM1024_EK_LEN, HQC256_EK_LEN, P384_POINT_LEN], "KEM public key")?;
+                // HQC-256 serializes a 57637-bit polynomial: the upper three padding bits
+                // must be zero to give each public key exactly one encoding.
+                if hqc.last().is_some_and(|b| b & 0xe0 != 0) {
+                    return Err(Error::InvalidKey);
+                }
+                PkInner::Hqc {
+                    ml: mlkem_ek(ml)?,
+                    hqc: Box::new(hqc256::EncapsulationKey::try_from(hqc).map_err(|_| Error::InvalidKey)?),
+                    ec: p384_point(ec)?,
+                }
+            }
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
                 let [ml, mce, ec] = fields(
@@ -392,6 +437,17 @@ impl PublicKey {
                     ss,
                 ))
             }
+            #[cfg(feature = "suite-hqc")]
+            PkInner::Hqc { ml, hqc, ec } => {
+                let (ct_m, ss_m) = mlkem_encapsulate(ml, rng);
+                // The backend accepts a Sized RNG; a reborrow adapts our ?Sized caller.
+                let mut rng_ref = &mut *rng;
+                let (ct_h, ss_h) = hqc.encapsulate(&mut rng_ref);
+                let (ct_x, ss_x) = p384_encapsulate(ec, rng);
+                let raw = [ct_m.as_ref(), ct_h.as_ref(), &ct_x].concat();
+                let ss = combine_hqc(&*ss_m, ss_h.as_ref(), &ss_x, &self.raw, &raw);
+                Ok((Ciphertext { suite: self.suite, raw }, ss))
+            }
             #[cfg(feature = "paranoid")]
             PkInner::Paranoid { ml, mce, ec } => {
                 let (ct_m, ss_m) = mlkem_encapsulate(ml, rng);
@@ -462,6 +518,23 @@ fn combine_paranoid(
         .chain_update(Sha3_256::digest(ct_m))
         .chain_update(Sha3_256::digest(ct_c))
         .chain_update(LABEL_PARANOID)
+        .finalize()
+        .into();
+    SharedSecret(Zeroizing::new(ss))
+}
+
+// Bind all three component keys and ciphertexts, including the two PQ components, to the
+// shared secret under a distinct label. All shared-secret and hash fields are fixed length.
+// This experimental combiner is not a standardized or independently reviewed construction.
+#[cfg(feature = "suite-hqc")]
+fn combine_hqc(ss_m: &[u8], ss_h: &[u8], ss_x: &[u8; 48], pk: &[u8], ct: &[u8]) -> SharedSecret {
+    let ss: [u8; 32] = Sha3_256::new()
+        .chain_update(ss_m)
+        .chain_update(ss_h)
+        .chain_update(ss_x)
+        .chain_update(Sha3_256::digest(pk))
+        .chain_update(Sha3_256::digest(ct))
+        .chain_update(LABEL_HQC)
         .finalize()
         .into();
     SharedSecret(Zeroizing::new(ss))
@@ -539,6 +612,12 @@ enum SkInner {
     XWing(Box<DecapsulationKeyRejectNonContrib>),
     #[cfg(feature = "suite-max")]
     Max { ml: Box<MlDk>, ec: p384::SecretKey },
+    #[cfg(feature = "suite-hqc")]
+    Hqc {
+        ml: Box<MlDk>,
+        hqc: Box<hqc256::DecapsulationKey>,
+        ec: p384::SecretKey,
+    },
     #[cfg(feature = "paranoid")]
     Paranoid {
         ml: Box<MlDk>,
@@ -627,6 +706,15 @@ impl SecretKey {
                 let raw = Zeroizing::new([&seed[..], &ec_bytes[..]].concat());
                 Self::from_raw(suite, &raw)
             }
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => {
+                let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
+                let hqc_seed = Zeroizing::new(crate::random::<HQC_SEED_LEN, R>(rng));
+                let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
+                let ec_bytes = Zeroizing::new(ec.to_bytes());
+                let raw = Zeroizing::new([&seed[..], &hqc_seed[..], &ec_bytes[..]].concat());
+                Self::from_raw(suite, &raw)
+            }
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
@@ -676,6 +764,26 @@ impl SecretKey {
                 let ec = p384_secret(ec)?;
                 let pk = [ml_pk, p384_encode(&ec.public_key())].concat();
                 (SkInner::Max { ml, ec }, pk, None)
+            }
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => {
+                let [seed, hqc_seed, ec] =
+                    fields(raw, [MLKEM_SEED_LEN, HQC_SEED_LEN, P384_SCALAR_LEN], "KEM secret key")?;
+                let (ml, ml_pk) = mlkem_keypair(seed)?;
+                let ec = p384_secret(ec)?;
+                let hqc_seed: Zeroizing<[u8; HQC_SEED_LEN]> =
+                    Zeroizing::new(hqc_seed.try_into().map_err(|_| Error::InvalidLength("HQC seed"))?);
+                let (hqc_pk, hqc) = hqc256::generate_key_deterministic(&hqc_seed);
+                let pk = [ml_pk.as_slice(), hqc_pk.as_ref(), &p384_encode(&ec.public_key())].concat();
+                (
+                    SkInner::Hqc {
+                        ml,
+                        hqc: Box::new(hqc),
+                        ec,
+                    },
+                    pk,
+                    None,
+                )
             }
             #[cfg(feature = "paranoid")]
             Suite::Paranoid => {
@@ -787,6 +895,19 @@ impl SecretKey {
                 let ss_x = p384_decapsulate(ec, ct_x)?;
                 let pk_x = p384_encode(&ec.public_key());
                 Ok(combine_max(&*ss_m, &ss_x, ct_x, &pk_x))
+            }
+            #[cfg(feature = "suite-hqc")]
+            SkInner::Hqc { ml, hqc, ec } => {
+                let [ct_m, ct_h, ct_x] = fields(
+                    &ct.raw,
+                    [MLKEM1024_CT_LEN, HQC256_CT_LEN, P384_POINT_LEN],
+                    "KEM ciphertext",
+                )?;
+                let ss_m = mlkem_decapsulate(ml, ct_m)?;
+                let ss_x = p384_decapsulate(ec, ct_x)?;
+                let ct_h = hqc256::Ciphertext::try_from(ct_h).map_err(|_| Error::InvalidLength("HQC ciphertext"))?;
+                let ss_h = hqc.decapsulate(&ct_h);
+                Ok(combine_hqc(&*ss_m, ss_h.as_ref(), &ss_x, self.public.as_raw(), &ct.raw))
             }
             #[cfg(feature = "paranoid")]
             SkInner::Paranoid { ml, mce, ec } => {

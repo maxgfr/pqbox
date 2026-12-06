@@ -41,11 +41,13 @@ slh-dsa = { version = "=0.2.0", features = ["zeroize"], optional = true }
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"], optional = true }
 classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"], optional = true }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"], optional = true }
+# HQC-256, pinned to the draft implementation; experimental suite only.
+hqc-kem = { version = "=0.1.0-rc.0", default-features = false, features = ["kgen", "ecap", "dcap"], optional = true }
 rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
 
 # Each suite, and Argon2id, is a feature, so an application compiles only what it uses (README,
 # "Choosing features"). AEAD, HKDF, HMAC, SHA-256, SHA3-256, BLAKE3, `ct_eq` and the wire format
-# header are always compiled. The default is everything but `paranoid`, which is what every
+# header are always compiled. Defaults exclude `paranoid` and `suite-hqc`, which is what every
 # release before 1.2 compiled. Objects of a suite that is compiled out are refused with
 # `Error::SuiteNotEnabled`.
 [features]
@@ -58,6 +60,8 @@ suite-xwing = ["dep:x-wing", "dep:x25519-dalek", "dep:ml-dsa", "dep:ed25519-dale
 # experimental) on top of pqbox-max's components, so it implies `suite-max`. Off by default;
 # parsers and openers also refuse paranoid objects unless a SuitePolicy allows them.
 paranoid = ["suite-max", "dep:slh-dsa", "dep:classic-mceliece-rust", "dep:rand_core_06"]
+# Experimental pqbox-hqc: ML-KEM-1024 + HQC-256 + ECDH P-384; signatures as in Max.
+suite-hqc = ["suite-max", "dep:hqc-kem"]
 # Argon2id password hashing and key derivation (`pqbox::password`).
 password = ["dep:argon2"]
 
@@ -97,7 +101,7 @@ required-features = ["suite-max", "suite-xwing"]
 
 [[example]]
 name = "gen-kat"
-required-features = ["paranoid", "suite-xwing"]
+required-features = ["paranoid", "suite-xwing", "suite-hqc"]
 
 [[bench]]
 name = "primitives"

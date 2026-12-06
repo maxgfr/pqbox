@@ -403,7 +403,7 @@ fn password_derive_key<'py>(
 #[pymodule(name = "pqbox")]
 fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    // Every suite compiled into this build (`pqbox-paranoid` needs the `paranoid` feature).
+    // Every suite compiled into this build, including explicitly enabled experimental suites.
     let suites: Vec<&str> = Suite::ALL.iter().map(|s| s.name()).collect();
     m.add("SUITES", pyo3::types::PyTuple::new(m.py(), suites)?)?;
     m.add("DEFAULT_SUITE", Suite::default().name())?;

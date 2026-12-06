@@ -108,10 +108,10 @@
   <div class="wrap">
     <h2 id="suites-title">Suites</h2>
     <p>A suite fixes every algorithm of a key, ciphertext, sealed box or signature, and is
-      recorded in its header, so objects from different suites can never be mixed.</p>
+      recorded in its header, and verification uses a suite-specific cryptographic domain.</p>
     <div class="table-wrap">
       <table>
-        <caption>The three suites</caption>
+        <caption>The four suites</caption>
         <thead>
           <tr><th scope="col">Id</th><th scope="col">Suite</th><th scope="col">KEM</th><th scope="col">Signature</th><th scope="col">Use it for</th></tr>
         </thead>
@@ -129,6 +129,13 @@
             <td>ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384</td>
             <td>ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384</td>
             <td>Not for new keys: reading objects made with it. Its Classic McEliece component is discouraged for new developments (see below)</td>
+          </tr>
+          <tr>
+            <td><code>0x04</code></td>
+            <th scope="row"><code>pqbox-hqc</code> (experimental, opt-in)</th>
+            <td>ML-KEM-1024 + HQC-256 + ECDH P-384</td>
+            <td>ML-DSA-87 + ECDSA P-384 (SHA-384)</td>
+            <td>Evaluate code-based KEM diversity; not for production yet</td>
           </tr>
           <tr>
             <td><code>0x01</code></td>
@@ -160,12 +167,15 @@
         (<a href="https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Crypto/Notes_Classic_McEliece.html">Notes
         on recent developments concerning Classic McEliece</a>, 1 October 2026). The
         <code>pqbox-paranoid</code> KEM is a hybrid, so it still holds as long as ML-KEM-1024 or
-        P-384 holds, but it can no longer be counted on to survive a lattice break. A replacement
-        (HQC or FrodoKEM, which needs a new suite id) is pending; until then, use
-        <code>pqbox-max</code>.</li>
+        P-384 holds, but it can no longer be counted on to survive a lattice break. The separate experimental HQC suite has a new id; continue to use
+        <code>pqbox-max</code> for production.</li>
       <li><strong><code>pqbox-paranoid</code> is also experimental</strong>: its SLH-DSA half comes from
         <code>slh-dsa</code> 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates build it only with the
         <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
+      <li><strong><code>pqbox-hqc</code> is experimental</strong>: it uses the pinned
+        <code>hqc-kem</code> 0.1.0-rc.0 draft backend, with <code>suite-hqc</code> off by default
+        in Rust and explicit suite policy opt-in in all bindings. HQC diversifies encryption,
+        not signatures; Max remains the recommended suite.</li>
       <li><strong>Lattice research in 2026.</strong> The quantum algorithms for module lattices
         published by Anthropic on November 30, 2026 are not practical against ML-KEM or ML-DSA;
         <a href="https://blog.trailofbits.com/2026/12/01/answering-your-questions-about-anthropics-lattice-cryptography-results/">Trail
@@ -181,7 +191,7 @@
         X-Wing is still an Internet-Draft. Details in the
         <a href="https://github.com/maxgfr/pqbox/blob/main/THREAT_MODEL.md#recent-research-2026">threat
         model</a>.</li>
-      <li><strong>Combiners.</strong> The <code>pqbox-max</code> and <code>pqbox-paranoid</code> KEM
+      <li><strong>Combiners.</strong> The Max, Paranoid and HQC KEM
         combiners are modeled on X-Wing but are pqbox's own, not IETF-standardized, with no
         published security proof. Composite signatures follow the IETF composite ML-DSA draft
         (draft-ietf-lamps-pq-composite-sigs-19, since published as RFC 10073) with pqbox's own
@@ -253,7 +263,7 @@
 <section id="install" aria-labelledby="install-title">
   <div class="wrap">
     <h2 id="install-title">Install</h2>
-    <div class="code"><pre><code>cargo add pqbox                      <span class="c"># Rust library: every suite but pqbox-paranoid</span>
+    <div class="code"><pre><code>cargo add pqbox                      <span class="c"># Rust library: default suites</span>
 pip install pqbox                    <span class="c"># Python ≥ 3.10</span>
 npm install pqbox                    <span class="c"># Node ≥ 20 and browsers</span>
 cargo install --locked pqbox-cli     <span class="c"># the pqbox command</span>
@@ -272,7 +282,7 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 rand_core = "0.10"</code></pre></div>
     <p><strong>Choosing features.</strong> The crate compiles each suite and Argon2id behind a cargo
       feature: <code>suite-max</code>, <code>suite-xwing</code> and <code>password</code> are on by
-      default (what every release before 1.2 compiled), <code>paranoid</code> is off. An application
+      default (what every release before 1.2 compiled), <code>paranoid</code> and <code>suite-hqc</code> are off. An application
       that turns the default off builds only what it lists: with <code>password</code> alone, no
       post-quantum crate, no curve and no libcrux is compiled (49 crates instead of 83). An object
       of a suite that is compiled out is refused with <code>SuiteNotEnabled</code>; the bytes never
@@ -439,9 +449,10 @@ pqbox selftest                                   <span class="c"># offline; exit
           <tr><th scope="col">Crate</th><th scope="col">Used for</th><th scope="col">Source</th><th scope="col">Implements</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row"><a href="https://crates.io/crates/libcrux-ml-kem">libcrux-ml-kem</a></th><td>ML-KEM-1024 (<code>pqbox-max</code>, <code>pqbox-paranoid</code>), portable build</td><td><a href="https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem">cryspen/libcrux</a></td><td><a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/libcrux-ml-kem">libcrux-ml-kem</a></th><td>ML-KEM-1024 (Max, Paranoid, HQC), portable build</td><td><a href="https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem">cryspen/libcrux</a></td><td><a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a></td></tr>
           <tr><th scope="row"><a href="https://crates.io/crates/ml-kem">ml-kem</a></th><td>ML-KEM-768 (inside X-Wing)</td><td><a href="https://github.com/RustCrypto/KEMs/tree/master/ml-kem">RustCrypto/KEMs</a></td><td><a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a></td></tr>
           <tr><th scope="row"><a href="https://crates.io/crates/x-wing">x-wing</a></th><td>X-Wing KEM (<code>xwing</code>)</td><td><a href="https://github.com/RustCrypto/KEMs/tree/master/x-wing">RustCrypto/KEMs</a></td><td><a href="https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/">draft-connolly-cfrg-xwing-kem</a></td></tr>
+          <tr><th scope="row"><a href="https://crates.io/crates/hqc-kem">hqc-kem</a></th><td>HQC-256 (experimental, <code>pqbox-hqc</code>)</td><td><a href="https://github.com/RustCrypto/KEMs/tree/master/hqc-kem">RustCrypto/KEMs</a></td><td>HQC draft</td></tr>
           <tr><th scope="row"><a href="https://crates.io/crates/classic-mceliece-rust">classic-mceliece-rust</a></th><td>Classic McEliece 8192128 (<code>pqbox-paranoid</code>)</td><td><a href="https://github.com/Colfenor/classic-mceliece-rust">Colfenor/classic-mceliece-rust</a></td><td><a href="https://classic.mceliece.org/nist.html">NIST submission</a></td></tr>
           <tr><th scope="row"><a href="https://crates.io/crates/ml-dsa">ml-dsa</a></th><td>ML-DSA-65 / ML-DSA-87</td><td><a href="https://github.com/RustCrypto/signatures/tree/master/ml-dsa">RustCrypto/signatures</a></td><td><a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a></td></tr>
           <tr><th scope="row"><a href="https://crates.io/crates/slh-dsa">slh-dsa</a></th><td>SLH-DSA-SHAKE-256s (<code>pqbox-paranoid</code>)</td><td><a href="https://github.com/RustCrypto/signatures/tree/master/slh-dsa">RustCrypto/signatures</a></td><td><a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205</a></td></tr>

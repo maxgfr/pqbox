@@ -1,7 +1,7 @@
 //! Generates the frozen pqbox known-answer vectors in `tests/vectors/pqbox/`:
 //!
 //! ```sh
-//! cargo run -p pqbox --example gen-kat --features paranoid
+//! cargo run -p pqbox --example gen-kat --features paranoid,suite-hqc
 //! ```
 //!
 //! Every key, encapsulation, sealed box and signature is derived from a labelled deterministic RNG
@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
     }
     let doc = json!({
-        "comment": "Frozen pqbox known answers, generated once by `cargo run -p pqbox --example gen-kat --features paranoid`. Do not edit or regenerate: a change means the wire format or a construction changed.",
+        "comment": "Frozen pqbox known answers, generated once by `cargo run -p pqbox --example gen-kat --features paranoid,suite-hqc`. Do not edit or regenerate: a change means the wire format or a construction changed.",
         "rng": "SHA3-256 counter mode: block i = SHA3-256(\"pqbox-kat-rng\" || u64_le(len(label)) || label || u64_le(i)), see tests/common/det_rng.rs",
         "suites": Value::Array(suites),
     });

@@ -435,8 +435,17 @@ fn version_is_the_workspace_version() {
 #[test]
 fn selftest_passes() {
     let text = String::from_utf8(ok(&["selftest"], b"")).unwrap();
-    assert!(text.contains("all 6 checks passed"), "{text}");
-    for suite in ["pqbox-max", "xwing"] {
+    let suites = [
+        "pqbox-max",
+        "xwing",
+        #[cfg(feature = "suite-hqc")]
+        "pqbox-hqc",
+    ];
+    assert!(
+        text.contains(&format!("all {} checks passed", suites.len() * 3)),
+        "{text}"
+    );
+    for suite in suites {
         assert_eq!(
             text.lines()
                 .filter(|l| l.starts_with("ok") && l.contains(suite))
@@ -451,6 +460,23 @@ fn selftest_passes() {
     assert_eq!(report["ok"], true);
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 6);
+    assert_eq!(checks.len(), suites.len() * 3);
     assert!(checks.iter().all(|c| c["ok"] == true && c["error"].is_null()));
+}
+
+#[cfg(feature = "suite-hqc")]
+#[test]
+fn seal_open_hqc_raw_and_base64() {
+    seal_open_round_trip("hqc", true);
+    seal_open_round_trip("pqbox-hqc", false);
+}
+
+#[cfg(not(feature = "suite-hqc"))]
+#[test]
+fn hqc_needs_the_build_feature() {
+    let dir = TempDir::new();
+    let out = run(&["keygen", "kem", "--suite", "pqbox-hqc", "-o", s(&dir.path("p"))], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cargo feature `suite-hqc`"));
+    assert!(entries(&dir).is_empty());
 }

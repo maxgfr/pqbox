@@ -59,7 +59,7 @@ const all = { allowSuites: SUITES };
 
 describe("metadata", () => {
   it("exposes suites and version", () => {
-    expect(SUITES).toEqual(["xwing", "pqbox-max", "pqbox-paranoid"]);
+    expect(SUITES).toEqual(["xwing", "pqbox-max", "pqbox-paranoid", "pqbox-hqc"]);
     expect(DEFAULT_SUITE).toBe("pqbox-max");
     expect(version()).toMatch(/^\d+\.\d+\.\d+/);
   });
@@ -126,7 +126,7 @@ describe("wrong keys and suites", () => {
 });
 
 describe("suite policy", () => {
-  it.each(["xwing", "pqbox-paranoid"] as const)("reads %s objects only when allowed", (suite) => {
+  it.each(["xwing", "pqbox-paranoid", "pqbox-hqc"] as const)("reads %s objects only when allowed", (suite) => {
     const kem = kemKeygen(suite);
     const sk = signKeygen(suite);
     const allow = { allowSuites: [suite] };

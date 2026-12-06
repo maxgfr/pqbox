@@ -1,5 +1,5 @@
 """Frozen pqbox known answers (crates/pqbox-core/tests/vectors/pqbox, generated once by
-``cargo run -p pqbox --example gen-kat --features paranoid``), checked through the Python
+``cargo run -p pqbox --example gen-kat --features paranoid,suite-hqc``), checked through the Python
 bindings without generating any key: decapsulation, sealed-box opening and signature
 verification must give the frozen results."""
 

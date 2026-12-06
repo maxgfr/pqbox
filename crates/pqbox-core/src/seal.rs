@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! (ct, ss) = KEM.Encaps(pk)                       -- the suite's hybrid KEM
-//! header   = "PQB" || 0x01 || 0x21 || suite
+//! header   = "PQB" || 0x02 || 0x21 || suite
 //! key      = HKDF-SHA-256(ikm = ss, salt = "",
 //!                         info = "pqbox/v1/seal" || header || ct || SHA3-256(serialized pk), 32)
 //! nonce    = 24 random bytes

@@ -22,8 +22,8 @@ if (pinned && cli !== pinned) {
   process.exit(1);
 }
 
-// The npm package ships every suite, pqbox-paranoid included (about 67 KB of the module).
-run("cargo", ["build", "--locked", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--features", "paranoid"]);
+// The npm package ships every suite, with non-default suites requiring explicit policy opt-in.
+run("cargo", ["build", "--locked", "-p", "pqbox-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--features", "paranoid,suite-hqc"]);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 run("wasm-bindgen", [

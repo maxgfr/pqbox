@@ -28,7 +28,7 @@ fn kem_key(suite: Suite) -> &'static kem::SecretKey {
             .map(|s| kem::SecretKey::generate(*s, &mut rng()).unwrap())
             .collect()
     });
-    &keys[usize::from(suite.id() - 1)]
+    &keys[Suite::ALL.iter().position(|s| *s == suite).unwrap()]
 }
 
 fn sign_key(suite: Suite) -> &'static sign::SecretKey {
@@ -39,7 +39,7 @@ fn sign_key(suite: Suite) -> &'static sign::SecretKey {
             .map(|s| sign::SecretKey::generate(*s, &mut rng()).unwrap())
             .collect()
     });
-    &keys[usize::from(suite.id() - 1)]
+    &keys[Suite::ALL.iter().position(|s| *s == suite).unwrap()]
 }
 
 /// Positions to flip: every header byte, both sides of every field boundary, and ~256 positions
@@ -86,12 +86,16 @@ fn check_framing<T: std::fmt::Debug>(bytes: &[u8], parse: impl Fn(&[u8]) -> Resu
     let mut b = bytes.to_vec();
     b[5] = 0x09;
     assert_eq!(parse(&b).unwrap_err(), Error::UnknownSuite(9));
-    // Relabeling the suite never yields a valid object (the lengths differ between suites).
+    // Distinct layouts reject relabeling. Max and HQC share signature layouts; their
+    // signatures are instead separated by the suite-bound fingerprint and label.
     for other in Suite::ALL {
         let mut b = bytes.to_vec();
         if b[5] != other.id() {
+            let same_sign_layout = matches!((b[5], other.id()), (2, 4) | (4, 2)) && matches!(b[4], 0x11..=0x13);
             b[5] = other.id();
-            assert!(parse(&b).is_err(), "relabeled as {other}");
+            if !same_sign_layout {
+                assert!(parse(&b).is_err(), "relabeled as {other}");
+            }
         }
     }
 }
@@ -145,6 +149,10 @@ fn sealed_box_every_field_flip() {
         #[cfg(feature = "paranoid")]
         if suite == Suite::Paranoid {
             boundaries.push(HEADER_LEN + kem::MLKEM1024_CT_LEN + kem::MCELIECE_CT_LEN);
+        }
+        #[cfg(feature = "suite-hqc")]
+        if suite == Suite::Hqc {
+            boundaries.push(HEADER_LEN + kem::MLKEM1024_CT_LEN + kem::HQC256_CT_LEN);
         }
         boundaries.push(HEADER_LEN + ct_len + 24); // nonce | ciphertext
         boundaries.push(sealed.len() - 16); // tag
@@ -225,10 +233,16 @@ fn degenerate_classical_kem_keys() {
 
         // A zero P-384 scalar is not a valid secret key.
         let mut skr = sk.as_raw().to_vec();
-        skr[kem::MLKEM_SEED_LEN..kem::MLKEM_SEED_LEN + 48].fill(0);
-        if suite == Suite::Max {
-            assert_eq!(kem::SecretKey::from_raw(suite, &skr).unwrap_err(), Error::InvalidKey);
-        }
+        let off = match suite {
+            Suite::Max => kem::MLKEM_SEED_LEN,
+            #[cfg(feature = "suite-hqc")]
+            Suite::Hqc => kem::MLKEM_SEED_LEN + kem::HQC_SEED_LEN,
+            #[cfg(feature = "paranoid")]
+            Suite::Paranoid => kem::MLKEM_SEED_LEN + kem::MCELIECE_SK_LEN,
+            Suite::XWing => unreachable!(),
+        };
+        skr[off..off + 48].fill(0);
+        assert_eq!(kem::SecretKey::from_raw(suite, &skr).unwrap_err(), Error::InvalidKey);
     }
 }
 
@@ -237,6 +251,8 @@ fn sig_fields(suite: Suite) -> Vec<(usize, usize)> {
     let lens: &[usize] = match suite {
         Suite::XWing => &[3309, 64],
         Suite::Max => &[4627, 96],
+        #[cfg(feature = "suite-hqc")]
+        Suite::Hqc => &[4627, 96],
         #[cfg(feature = "paranoid")]
         Suite::Paranoid => &[4627, 29792, 96],
     };
@@ -452,5 +468,43 @@ fn paranoid_suite_is_not_compiled_in_by_default() {
         Suite::from_name("pqbox-paranoid").unwrap_err(),
         Error::SuiteNotEnabled("pqbox-paranoid")
     );
-    assert_eq!(Suite::ALL, [Suite::XWing, Suite::Max]);
+    assert!(!Suite::ALL.iter().any(|s| s.id() == 0x03));
+}
+
+#[cfg(feature = "suite-hqc")]
+#[test]
+fn hqc_signatures_are_domain_separated_from_max() {
+    // The raw signing key formats coincide, but signatures must not be transferable
+    // even when both the public key and signature header are relabeled.
+    for (source, target) in [(Suite::Max, Suite::Hqc), (Suite::Hqc, Suite::Max)] {
+        let sk = sign_key(source);
+        let mut pk_bytes = sk.public_key().to_bytes();
+        let mut sig_bytes = sk.sign(b"test", &mut rng()).unwrap().to_bytes();
+        pk_bytes[5] = target.id();
+        sig_bytes[5] = target.id();
+        let pk = sign::PublicKey::from_bytes_with_policy(&pk_bytes, ALL).unwrap();
+        let sig = sign::Signature::from_bytes_with_policy(&sig_bytes, ALL).unwrap();
+        assert_eq!(pk.verify(b"test", &sig), Err(Error::BadSignature));
+    }
+}
+
+#[cfg(feature = "suite-hqc")]
+#[test]
+fn hqc_public_key_encoding_and_policy() {
+    let sk = kem_key(Suite::Hqc);
+    let pk = sk.public_key().to_bytes();
+    let policy = SuitePolicy::only(Suite::Hqc);
+    assert_eq!(
+        kem::PublicKey::from_bytes(&pk).unwrap_err(),
+        Error::SuiteNotAllowed("pqbox-hqc")
+    );
+    let mut malformed = pk.clone();
+    malformed[HEADER_LEN + kem::MLKEM1024_EK_LEN + kem::HQC256_EK_LEN - 1] |= 0x80;
+    assert_eq!(
+        kem::PublicKey::from_bytes_with_policy(&malformed, policy).unwrap_err(),
+        Error::InvalidKey
+    );
+    let ct = seal::seal(sk.public_key(), b"test", &mut rng()).unwrap();
+    assert_eq!(seal::open(sk, &ct), Err(Error::SuiteNotAllowed("pqbox-hqc")));
+    assert_eq!(*seal::open_with_policy(sk, &ct, policy).unwrap(), b"test");
 }

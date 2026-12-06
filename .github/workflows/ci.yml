@@ -32,22 +32,22 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
-      # Every check runs without and with the `paranoid` feature (off by default in pqbox-core).
+      # Every check runs without and with the experimental suite features (off by default in pqbox-core).
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --locked --features paranoid -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --features paranoid,suite-hqc -- -D warnings
       # The core also passes pedantic lints; unwrap, expect, panics and slice indexing are denied
       # outside tests by attributes in its lib.rs.
       - run: cargo clippy -p pqbox --all-targets --locked -- -D warnings -W clippy::pedantic
-      - run: cargo clippy -p pqbox --all-targets --locked --features paranoid -- -D warnings -W clippy::pedantic
+      - run: cargo clippy -p pqbox --all-targets --locked --features paranoid,suite-hqc -- -D warnings -W clippy::pedantic
       - run: cargo clippy -p pqbox-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-      - run: cargo clippy -p pqbox-wasm --target wasm32-unknown-unknown --locked --features paranoid -- -D warnings
+      - run: cargo clippy -p pqbox-wasm --target wasm32-unknown-unknown --locked --features paranoid,suite-hqc -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo test --workspace --locked --features paranoid
+      - run: cargo test --workspace --locked --features paranoid,suite-hqc
       - name: One getrandom in every build
         run: |
           # cargo tree -i fails when several getrandom versions are in the graph, which fails the step.
-          for args in "-p pqbox-cli" "-p pqbox-cli --features paranoid" "-p pqbox-wasm --target wasm32-unknown-unknown" \
-            "-p pqbox-wasm --target wasm32-unknown-unknown --features paranoid"; do
+          for args in "-p pqbox-cli" "-p pqbox-cli --features paranoid,suite-hqc" "-p pqbox-wasm --target wasm32-unknown-unknown" \
+            "-p pqbox-wasm --target wasm32-unknown-unknown --features paranoid,suite-hqc"; do
             # shellcheck disable=SC2086 # $args is split on purpose
             out=$(cargo tree $args -e normal -i getrandom --depth 0 --prefix none)
             echo "$args: $out"
@@ -79,7 +79,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-hack@0.6.47
-      # Every combination of pqbox's features (suite-max, suite-xwing, paranoid, password, none):
+      # Every combination of pqbox's features (suite-max, suite-xwing, paranoid, suite-hqc, password, none):
       # pedantic clippy on every target natively, and on the library for WebAssembly.
       - run: cargo hack clippy -p pqbox --feature-powerset --all-targets --locked -- -D warnings -W clippy::pedantic
       - run: cargo hack clippy -p pqbox --feature-powerset --target wasm32-unknown-unknown --locked -- -D warnings -W clippy::pedantic
@@ -100,12 +100,13 @@ jobs:
               exit 1
             fi
           }
-          pq='libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|ml-kem|ml-dsa|x-wing|slh-dsa|classic-mceliece-rust'
+          pq='libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|ml-kem|ml-dsa|x-wing|slh-dsa|classic-mceliece-rust|hqc-kem'
           curves='p384|primeorder|elliptic-curve|x25519-dalek|ed25519-dalek|curve25519-dalek'
           check "" "$pq|$curves|argon2"
           check password "$pq|$curves"
-          check suite-max "x-wing|ml-kem|x25519-dalek|ed25519-dalek|curve25519-dalek|slh-dsa|classic-mceliece-rust|argon2"
-          check suite-xwing "libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|p384|slh-dsa|classic-mceliece-rust|argon2"
+          check suite-max "x-wing|ml-kem|x25519-dalek|ed25519-dalek|curve25519-dalek|slh-dsa|classic-mceliece-rust|hqc-kem|argon2"
+          check suite-hqc "x-wing|ml-kem|x25519-dalek|ed25519-dalek|curve25519-dalek|slh-dsa|classic-mceliece-rust|argon2"
+          check suite-xwing "libcrux-[a-z0-9-]+|hax-lib[a-z0-9-]*|proc-macro-error2|p384|slh-dsa|classic-mceliece-rust|hqc-kem|argon2"
 
   deny:
     name: Dependencies (cargo-deny)

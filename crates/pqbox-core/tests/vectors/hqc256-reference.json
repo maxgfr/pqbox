@@ -1,0 +1,11 @@
+{
+  "source": "hqc-kem 0.1.0-rc.0 kat/hqc-5.rsp, official HQC reference implementation commit 161cd4f (2026-02-10), count = 0. Public inputs are derived from seed using SHAKE256(seed || 0x00); large expected outputs are pinned as SHA3-256 hashes.",
+  "seed": "9EF877FDDBE8891C6E4E79EAF022E563DEFACA6B152161B9A423E8FE96A403E774B2D352CF74C934069C9DE74757F505",
+  "keygen_seed": "cefc0d60050e04c3171859e54ba888d2f670e22ebe926b0b307a65264fbc08f8",
+  "message": "3deca12f8963918f537c67f2571fffde4bb80684d826860c7515ce86e35571f5",
+  "salt": "fff32ba9c40be67657b1f25319c6e2af",
+  "public_key_sha3_256": "07a83ba1503b00f9709655d960339c6ae84ad7afbf5f8948713df59b1e268573",
+  "secret_key_sha3_256": "996617c0019d837fbd4528cde5a812cbda2152d9dcfef6b57ae156260a31d3f1",
+  "ciphertext_sha3_256": "74d8937217126738b75d6531d0a49f0a5599eaffbe40ea58c86628d4b1183543",
+  "shared_secret": "79b1d284daa69112fea8323f7d4c60bd3c862cd500661adcf335c60b92b6abaf"
+}

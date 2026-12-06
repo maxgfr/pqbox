@@ -22,7 +22,7 @@ pub fn kem_key(s: Suite) -> &'static kem::SecretKey {
             .map(|s| kem::SecretKey::generate(*s, &mut rng()).unwrap())
             .collect()
     });
-    &keys[usize::from(s.id() - 1)]
+    &keys[Suite::ALL.iter().position(|other| *other == s).unwrap()]
 }
 
 pub fn sign_key(s: Suite) -> &'static sign::SecretKey {
@@ -33,7 +33,7 @@ pub fn sign_key(s: Suite) -> &'static sign::SecretKey {
             .map(|s| sign::SecretKey::generate(*s, &mut rng()).unwrap())
             .collect()
     });
-    &keys[usize::from(s.id() - 1)]
+    &keys[Suite::ALL.iter().position(|other| *other == s).unwrap()]
 }
 
 /// A valid sealed box to the suite's fixture key, made once per process.
@@ -45,7 +45,7 @@ pub fn valid_box(s: Suite) -> &'static [u8] {
             .map(|s| pqbox::seal::seal(kem_key(*s).public_key(), b"fuzz", &mut rng()).unwrap())
             .collect()
     });
-    &boxes[usize::from(s.id() - 1)]
+    &boxes[Suite::ALL.iter().position(|other| *other == s).unwrap()]
 }
 
 /// A valid signature over `b"fuzz"` by the suite's fixture key, made once per process.
@@ -57,7 +57,7 @@ pub fn valid_signature(s: Suite) -> &'static [u8] {
             .map(|s| sign_key(*s).sign(b"fuzz", &mut rng()).unwrap().to_bytes())
             .collect()
     });
-    &sigs[usize::from(s.id() - 1)]
+    &sigs[Suite::ALL.iter().position(|other| *other == s).unwrap()]
 }
 
 /// Applies `edits` to a copy of `base`: each 3-byte chunk is a big-endian 16-bit position (modulo

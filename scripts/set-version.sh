@@ -4,7 +4,8 @@
 #   - Cargo.toml [workspace.package] (pqbox, pqbox-cli, pqbox-py, pqbox-wasm inherit it; the Python
 #     wheel reads it through maturin, as pyproject.toml declares the version dynamic);
 #   - the exact `pqbox = "=X"` requirement of pqbox-cli, so the CLI always pins the matching library;
-#   - the workspace entries of Cargo.lock, so `cargo build --locked` still accepts the lockfile;
+#   - the workspace entries of Cargo.lock and the pqbox entry of the fuzz lockfile, so locked
+#     builds continue to accept both lockfiles;
 #   - packages/pqbox-js/package.json and package-lock.json.
 # Usage: scripts/set-version.sh <semver>
 set -euo pipefail
@@ -31,6 +32,7 @@ set_version Cargo.toml '[workspace.package]'
 for crate in pqbox pqbox-cli pqbox-py pqbox-wasm; do
   set_version Cargo.lock "name = \"$crate\""
 done
+set_version crates/pqbox-core/fuzz/Cargo.lock 'name = "pqbox"'
 
 perl -pi -e 's/^(pqbox = \{ path = "\.\.\/pqbox-core", version = )"=[^"]*"/$1"='"$version"'"/' crates/pqbox-cli/Cargo.toml
 grep -q "version = \"=$version\"" crates/pqbox-cli/Cargo.toml ||

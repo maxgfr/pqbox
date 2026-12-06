@@ -22,3 +22,6 @@ zeroize = "=1.9.2"
 [features]
 # The pqbox-paranoid suite (Classic McEliece + SLH-DSA); off by default in pqbox-core.
 paranoid = ["pqbox/paranoid"]
+
+# Experimental HQC suite; off by default in pqbox-core.
+suite-hqc = ["pqbox/suite-hqc"]

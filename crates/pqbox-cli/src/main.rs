@@ -34,7 +34,7 @@ enum KeyType {
 /// The suites a command accepts in the keys, signatures and sealed boxes it reads.
 #[derive(Args)]
 struct Policy {
-    /// Also accept objects of this suite (xwing or pqbox-paranoid); repeatable. Only pqbox-max
+    /// Also accept objects of this suite (xwing, pqbox-paranoid, or pqbox-hqc); repeatable. Only pqbox-max
     /// is accepted by default.
     #[arg(long = "allow-suite", value_name = "SUITE")]
     allow_suite: Vec<String>,
@@ -53,8 +53,8 @@ enum Command {
         /// Key type.
         #[arg(value_enum)]
         kind: KeyType,
-        /// Suite: xwing (compat), pqbox-max (default) or pqbox-paranoid (needs the `paranoid`
-        /// build feature).
+        /// Suite: xwing (compat), pqbox-max (default), pqbox-paranoid (feature
+        /// `paranoid`), or experimental pqbox-hqc (feature `suite-hqc`).
         #[arg(long, default_value = "pqbox-max")]
         suite: String,
         /// Output prefix.

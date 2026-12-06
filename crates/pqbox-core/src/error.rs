@@ -21,11 +21,11 @@ pub enum Error {
     UnknownSuite(u8),
     /// The suite exists but is not compiled into this build: `xwing` needs the `suite-xwing`
     /// cargo feature, `pqbox-max` the `suite-max` feature and `pqbox-paranoid` the `paranoid`
-    /// feature.
+    /// feature; `pqbox-hqc` needs `suite-hqc`.
     #[error("suite {0} is not enabled in this build (cargo feature `{feature}`)", feature = suite_feature(.0))]
     SuiteNotEnabled(&'static str),
     /// The suite is valid but the [`crate::SuitePolicy`] in effect does not allow it. By default
-    /// only `pqbox-max` is accepted; `xwing` and `pqbox-paranoid` must be allowed explicitly.
+    /// only `pqbox-max` is accepted; other suites must be allowed explicitly.
     #[error("suite {0} is not allowed here (allow it explicitly)")]
     SuiteNotAllowed(&'static str),
     /// Two objects of different suites were used together (for example, a `pqbox-max` ciphertext
@@ -74,6 +74,7 @@ fn suite_feature(suite: &str) -> &'static str {
     match suite {
         "xwing" => "suite-xwing",
         "pqbox-max" => "suite-max",
+        "pqbox-hqc" => "suite-hqc",
         _ => "paranoid",
     }
 }
@@ -112,6 +113,7 @@ mod tests {
             ("xwing", "suite-xwing"),
             ("pqbox-max", "suite-max"),
             ("pqbox-paranoid", "paranoid"),
+            ("pqbox-hqc", "suite-hqc"),
         ] {
             assert_eq!(
                 Error::SuiteNotEnabled(suite).to_string(),

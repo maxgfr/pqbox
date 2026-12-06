@@ -5,15 +5,17 @@
 //! implements no primitive itself: it composes pinned crates, defines hybrid combiners and a
 //! versioned wire format.
 //!
-//! Three suites ([`Suite`]):
+//! Four suites ([`Suite`]):
 //!
 //! | Id | Name | KEM | Signature |
 //! |---|---|---|---|
 //! | `0x01` | `xwing` (compat only) | X-Wing (ML-KEM-768 + X25519) | ML-DSA-65 + Ed25519 |
 //! | `0x02` | `pqbox-max` (default) | ML-KEM-1024 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
 //! | `0x03` | `pqbox-paranoid` (feature `paranoid`, experimental) | ML-KEM-1024 + Classic McEliece 8192128 + ECDH P-384 | ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-384 |
+//! | `0x04` | `pqbox-hqc` (feature `suite-hqc`, experimental) | ML-KEM-1024 + HQC-256 + ECDH P-384 | ML-DSA-87 + ECDSA P-384 |
 //!
 //! `pqbox-paranoid` is compiled only with the `paranoid` cargo feature, which is off by default.
+//! `pqbox-hqc` also requires opt-in compilation (`suite-hqc`); it uses a pinned HQC draft backend.
 //! Parsers and [`open`] accept only `pqbox-max` unless given a [`SuitePolicy`] that allows more
 //! (see [`suite`]).
 //!
@@ -29,6 +31,7 @@
 //! | `suite-xwing` | yes | the `xwing` suite: X-Wing (`x-wing`, `ml-kem`), ML-DSA-65, X25519, Ed25519 |
 //! | `password` | yes | [`password`]: Argon2id (`argon2`) |
 //! | `paranoid` | no | the `pqbox-paranoid` suite: Classic McEliece, SLH-DSA; implies `suite-max` |
+//! | `suite-hqc` | no | experimental `pqbox-hqc`: HQC-256, implies `suite-max` |
 //!
 //! [`aead`], [`kdf`], [`hash`], [`format`], [`ct_eq`] and [`Error`] are always compiled. The
 //! suite modules ([`suite`], [`kem`], [`sign`], [`seal`], [`hazmat`]) need at least one of
