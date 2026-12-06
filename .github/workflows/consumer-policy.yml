@@ -1,0 +1,42 @@
+name: PQBox consumer policy
+
+on:
+  workflow_call:
+    inputs:
+      policy-ref:
+        description: Immutable PQBox commit containing the checker; pin it to the workflow revision.
+        required: true
+        type: string
+      require-llm-connect:
+        description: Also require the shared llm-connect secret store dependency.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Locked cryptographic dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: consumer
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: maxgfr/pqbox
+          ref: ${{ inputs.policy-ref }}
+          path: policy
+          persist-credentials: false
+      - name: Verify pinned PQBox and llm-connect versions
+        env:
+          REQUIRE_LLM_CONNECT: ${{ inputs.require-llm-connect }}
+        run: |
+          if [ "$REQUIRE_LLM_CONNECT" = true ]; then
+            python3 policy/scripts/check-integration.py consumer --require-llm-connect
+          else
+            python3 policy/scripts/check-integration.py consumer --require-pqbox
+          fi
