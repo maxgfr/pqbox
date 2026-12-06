@@ -42,9 +42,12 @@ jobs:
       - name: Verify pinned PQBox and llm-connect versions
         env:
           REQUIRE_LLM_CONNECT: ${{ inputs.require-llm-connect }}
+          CONSUMER_REPO: ${{ github.repository }}
         run: |
           if [ "$REQUIRE_LLM_CONNECT" = true ]; then
             python3 policy/scripts/check-integration.py consumer --require-llm-connect
+          elif [ "$CONSUMER_REPO" = "maxgfr/llm-models" ]; then
+            python3 policy/scripts/check-integration.py consumer --require-pqbox --llm-connect-producer
           else
             python3 policy/scripts/check-integration.py consumer --require-pqbox
           fi
