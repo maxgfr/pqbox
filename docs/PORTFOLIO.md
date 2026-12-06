@@ -35,3 +35,10 @@ shared secret-store library. Apps without app-owned encryption do not require
 a cryptographic dependency merely to pass a gate. The checker does not read
 secret values, and cannot validate a protocol or key-handling design. A clean
 report is a supply-chain gate, not a FIPS 140 validation or security certification.
+
+For GitHub Actions, callers can pin the reusable
+`.github/workflows/consumer-policy.yml` workflow to a reviewed commit of
+maxgfr/pqbox and pass that same commit as `policy-ref`. Set
+`require-llm-connect: true` for a consumer of the shared AI library.
+Do not use a floating branch or change the pin without reviewing the policy
+update. The job has read-only repository permissions.
