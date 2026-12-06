@@ -38,19 +38,47 @@ key distribution separately.
   may already have been copied; document this limitation, retain recovery keys
   and reseal authenticated records when feasible.
 - TLS and WebRTC/DTLS-SRTP are protocol boundaries, not blanket PQ assurance.
-  Takeone and Obscura protect their own signaling using 256-bit secrets, but
-  the browser's media or data transport is not guaranteed post-quantum.
+  A transport negotiated by the browser is not guaranteed post-quantum.
+  Takeone and Obscura therefore add a PQBox AEAD layer to their own private
+  media/data transport, independent of DTLS. These changes are versioned and
+  must be validated/merged before claiming deployed coverage. Obscura's WHIP
+  integration still belongs to the external platform.
   Ephemeral signs presenter state using ML-DSA-87 plus P-384; this is an
   authentication claim, not a confidentiality claim for all WebRTC traffic.
   Swarmdeck's torrent interoperability is likewise not a PQ private file
   transfer protocol. For confidential transport requiring long-term
   protection, explicitly design and test application-layer encryption or
   use a validated PQ-capable protocol; never silently downgrade.
+  New room links must not negotiate with peers that omit this protection;
+  old ephemeral links should be recreated. Older browsers without encoded
+  transforms must receive a clear compatibility error instead of sending
+  unprotected private media.
 - Nostr's required classical signatures, PDF encryption formats and TOTP
   interoperability are separate protocol claims. Do not market the whole
   application as quantum-safe merely because its vault uses PQBox.
 - Keep Cursus on its currently deployed format as explicitly requested by the
   owner; it is excluded from this portfolio migration.
+
+## Browser application frames
+
+The JavaScript package provides `createFrameSealer` and `createFrameOpener`
+for an application that owns an encrypted data channel or encoded media
+stream. They apply the existing XChaCha20-Poly1305 AEAD with a random nonce,
+a length-delimited session/domain context and an authenticated 64-bit counter.
+For reliable ordered channels use `reception: "ordered"`; for encoded media
+that can lose or reorder frames use `reception: "window128"`. The receiver
+advances only after authentication and rejects repeated frames. No fallback
+to an unprotected frame or different AEAD algorithm is supported.
+
+Derive separate keys from a high-entropy secret for each direction, distinct
+stream and fresh authenticated connection context, using HKDF-SHA-256.
+For public-key establishment use the stable sealed-box suite instead of
+classical-only exchange. Close the frame state when that connection closes;
+never reuse a key with reset counters. Account for `FRAME_OVERHEAD` in
+transport message-size limits and preserve any app-level type framing inside
+the authenticated ciphertext. These helpers are not a substitute for SFrame,
+DTLS, TLS, user authentication, secure link distribution or protocol-specific
+interoperability checks.
 
 ## Dependency gate
 

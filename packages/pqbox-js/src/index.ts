@@ -234,6 +234,113 @@ export function decrypt(key: Uint8Array, data: Uint8Array, options: DecryptOptio
   return call(() => wasm.decrypt(key, data, options.aad ?? new Uint8Array()));
 }
 
+/**
+ * Ordered or bounded-reordering AEAD frames for application data channels.
+ * This is an application framing helper, not an implementation of DTLS or SFrame.
+ * Use a separately derived 256-bit key per direction, stream and negotiation;
+ * a key must never be reused with a freshly reset frame counter.
+ */
+export const FRAME_OVERHEAD = 54; // counter (8), PQB header (6), nonce (24), tag (16)
+export const FRAME_MAX_PAYLOAD = 16 * 1024 * 1024;
+
+export interface FrameOptions {
+  /** A non-empty, domain-separated binding to the agreed stream/session. */
+  context: Uint8Array;
+  maxPayloadBytes?: number;
+  /** An ordered transport, or a 128-frame replay window for lossy/reordered media. */
+  reception?: "ordered" | "window128";
+}
+
+function frameConcat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+function frameCounter(value: bigint): Uint8Array<ArrayBuffer> {
+  if (value < 0n || value > 0xffffffffffffffffn)
+    throw new PqboxError("InvalidParams", "frame counter exhausted");
+  const out = new Uint8Array(8);
+  new DataView(out.buffer).setBigUint64(0, value);
+  return out;
+}
+
+function frameConfig(key: Uint8Array, options: FrameOptions) {
+  if (key.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
+  if (options.context.length < 1 || options.context.length > 1024)
+    throw new PqboxError("InvalidParams", "frame context must be 1..1024 bytes");
+  if (options.reception !== undefined && options.reception !== "ordered" && options.reception !== "window128")
+    throw new PqboxError("InvalidParams", "invalid frame reception mode");
+  const limit = intOption(options.maxPayloadBytes, FRAME_MAX_PAYLOAD, FRAME_MAX_PAYLOAD, "frame payload limit");
+  if (limit < 1) throw new PqboxError("InvalidParams", "frame payload limit must be positive");
+  const label = utf8.encode("pqbox/v1/frame");
+  const length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, options.context.length);
+  const context = frameConcat(frameConcat(label, length), options.context);
+  const secret = new Uint8Array(key);
+  let closed = false;
+  return {
+    secret, limit, context,
+    checkOpen() { if (closed) throw new PqboxError("InvalidParams", "frame stream is closed"); },
+    close() { secret.fill(0); closed = true; },
+    aad(counter: Uint8Array) { return frameConcat(context, counter); },
+  };
+}
+
+/** Seals one payload per call with a fresh random nonce and authenticated sequence. */
+export function createFrameSealer(key: Uint8Array, options: FrameOptions) {
+  const c = frameConfig(key, options);
+  let next = 0n;
+  return {
+    seal(payload: Uint8Array): Uint8Array<ArrayBuffer> {
+      c.checkOpen();
+      if (payload.length > c.limit) throw new PqboxError("InvalidLength", "frame payload too large");
+      const sequence = frameCounter(next);
+      const sealed = encrypt(c.secret, payload, { aad: c.aad(sequence), algorithm: "xchacha20poly1305" });
+      next++;
+      return frameConcat(sequence, sealed);
+    },
+    close: c.close,
+  };
+}
+
+/** Opens authenticated frames, rejecting replays and never advancing on failure. */
+export function createFrameOpener(key: Uint8Array, options: FrameOptions) {
+  const c = frameConfig(key, options);
+  const reordered = options.reception === "window128";
+  const window = 128n;
+  const mask = (1n << window) - 1n;
+  let highest = -1n;
+  let seen = 0n;
+  return {
+    open(frame: Uint8Array): Uint8Array {
+      c.checkOpen();
+      if (frame.length < FRAME_OVERHEAD || frame.length > c.limit + FRAME_OVERHEAD)
+        throw new PqboxError("InvalidLength", "invalid frame size");
+      const sequence = frame.subarray(0, 8);
+      const n = new DataView(sequence.buffer, sequence.byteOffset, 8).getBigUint64(0);
+      const delta = highest - n;
+      if (reordered
+        ? delta >= window || (delta >= 0n && (seen & (1n << delta)) !== 0n)
+        : n !== highest + 1n)
+        throw new PqboxError("Decrypt", "replayed or out-of-order frame");
+      const sealed = frame.subarray(8);
+      // Framing v1 is XChaCha only; do not negotiate an algorithm from the wire.
+      if (sealed[4] !== 0x31 || sealed[5] !== 0x01)
+        throw new PqboxError("Decrypt", "unexpected frame algorithm");
+      const plain = decrypt(c.secret, sealed, { aad: c.aad(sequence) });
+      if (n > highest) {
+        const shift = n - highest;
+        seen = (shift >= window ? 0n : (seen << shift) & mask) | 1n;
+        highest = n;
+      } else seen |= 1n << delta;
+      return plain;
+    },
+    close: c.close,
+  };
+}
+
 /** Options of {@link hkdfSha256}. */
 export interface HkdfOptions {
   salt?: Uint8Array;
