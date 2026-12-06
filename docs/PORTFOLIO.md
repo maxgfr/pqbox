@@ -21,6 +21,37 @@ experimental suites are not a substitute for standardised primitives.
   possible exception; do not claim that a raw browser key protects against XSS.
 - Keep format fixtures, real integration tests and the dependency lockfile.
 
+## Post-quantum coverage is a property of each data path
+
+A PQBox dependency or a PQ signature is not proof that every byte is protected
+against a future quantum adversary. Check confidentiality, authentication and
+key distribution separately.
+
+- For application-owned public-key encryption, use a standardised ML-KEM suite
+  (the stable `pqbox-max` hybrid includes ML-KEM-1024). Never accept a
+  classical-only encryption path for a new confidential object.
+- For application-owned symmetric encryption, use a high-entropy 256-bit key
+  and the authenticated PQBox format. A hybrid KEM is needed when establishing
+  a key with a public key, not for every local ciphertext.
+- Historical classical formats are a read-only migration boundary, not an
+  assurance that previously captured ciphertext is protected. Old ciphertext
+  may already have been copied; document this limitation, retain recovery keys
+  and reseal authenticated records when feasible.
+- TLS and WebRTC/DTLS-SRTP are protocol boundaries, not blanket PQ assurance.
+  Takeone and Obscura protect their own signaling using 256-bit secrets, but
+  the browser's media or data transport is not guaranteed post-quantum.
+  Ephemeral signs presenter state using ML-DSA-87 plus P-384; this is an
+  authentication claim, not a confidentiality claim for all WebRTC traffic.
+  Swarmdeck's torrent interoperability is likewise not a PQ private file
+  transfer protocol. For confidential transport requiring long-term
+  protection, explicitly design and test application-layer encryption or
+  use a validated PQ-capable protocol; never silently downgrade.
+- Nostr's required classical signatures, PDF encryption formats and TOTP
+  interoperability are separate protocol claims. Do not market the whole
+  application as quantum-safe merely because its vault uses PQBox.
+- Keep Cursus on its currently deployed format as explicitly requested by the
+  owner; it is excluded from this portfolio migration.
+
 ## Dependency gate
 
 Use a reviewed, pinned copy of the repository's read-only checker with Python
