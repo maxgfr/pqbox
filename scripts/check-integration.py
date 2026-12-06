@@ -59,7 +59,7 @@ def npm_versions(data: dict, results: dict[str, set[tuple[int, int, int]]]) -> N
         raise ValueError("unrecognized npm lockfile")
 
 
-def bun_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> None:
+def bun_versions(data: str, results: dict[str, set[tuple[int, int, int]]], producer: bool = False) -> None:
     # Bun's text lockfile is JSON with optional comments and trailing commas.
     # Preserve quoted strings while stripping only syntax outside them.
     strings = r'"(?:[^"\\]|\\.)*"'
@@ -67,12 +67,20 @@ def bun_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> No
                   lambda m: m[0] if m[0].startswith('"') else "", data, flags=re.S)
     data = re.sub(strings + r"|,\s*(?=[}\]])",
                   lambda m: m[0] if m[0].startswith('"') else "", data)
-    packages = json.loads(data)["packages"]
+    lock = json.loads(data)
+    packages = lock["packages"]
     for entry in packages.values():
         if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
             raise ValueError("unrecognized Bun package record")
         name, separator, resolved = entry[0].rpartition("@")
         if separator and name in results:
+            # The llm-connect source monorepo references its *own* workspace.
+            # It has no published resolution for itself; all external copies
+            # and PQBox still have to satisfy the normal version policy.
+            if (producer and name == "llm-connect"
+                    and resolved == "workspace:packages/llm-connect"
+                    and lock.get("workspaces", {}).get("packages/llm-connect", {}).get("name") == name):
+                continue
             add_version(results, name, resolved)
 
 
@@ -130,7 +138,7 @@ def yarn_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> N
     flush()
 
 
-def lock_versions(path: Path) -> dict[str, set[tuple[int, int, int]]]:
+def lock_versions(path: Path, producer: bool = False) -> dict[str, set[tuple[int, int, int]]]:
     results = {name: set() for name in MINIMUM}
     if path.name == "package-lock.json":
         npm_versions(json.loads(path.read_text()), results)
@@ -138,7 +146,7 @@ def lock_versions(path: Path) -> dict[str, set[tuple[int, int, int]]]:
         for package in tomllib.loads(path.read_text()).get("package", []):
             add_version(results, package.get("name"), package.get("version"))
     elif path.name == "bun.lock":
-        bun_versions(path.read_text(), results)
+        bun_versions(path.read_text(), results, producer)
     elif path.name == "pnpm-lock.yaml":
         pnpm_versions(path.read_text(), results)
     elif path.name == "yarn.lock":
@@ -146,11 +154,18 @@ def lock_versions(path: Path) -> dict[str, set[tuple[int, int, int]]]:
     return results
 
 
-def run(root: Path, requirements: set[str]) -> list[str]:
+def run(root: Path, requirements: set[str], producer: bool = False) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
     resolved: dict[str, set[tuple[int, int, int]]] = {name: set() for name in MINIMUM}
-    for path in files(root):
+    tracked = files(root)
+    if producer:
+        manifest = root / "packages/llm-connect/package.json"
+        if (manifest not in tracked or manifest.is_symlink()
+                or not manifest.is_file() or not manifest.resolve().is_relative_to(root)
+                or json.loads(manifest.read_text()).get("name") != "llm-connect"):
+            return ["llm-connect producer must contain the tracked source package"]
+    for path in tracked:
         if path.name not in {
             "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
             "Cargo.lock", "uv.lock", "poetry.lock",
@@ -159,7 +174,7 @@ def run(root: Path, requirements: set[str]) -> list[str]:
         try:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("lockfile is not a regular file inside the checkout")
-            found = lock_versions(path)
+            found = lock_versions(path, producer and path == root / "bun.lock")
         except (ValueError, OSError, TypeError, KeyError, AttributeError) as error:
             errors.append(f"{path.relative_to(root)}: cannot read lockfile ({type(error).__name__})")
             continue
@@ -181,13 +196,17 @@ def main() -> int:
     parser.add_argument("repo", type=Path)
     parser.add_argument("--require-pqbox", action="store_true")
     parser.add_argument("--require-llm-connect", action="store_true")
+    parser.add_argument("--llm-connect-producer", action="store_true",
+                        help="Validate the llm-connect source monorepo, not a consuming app.")
     args = parser.parse_args()
+    if args.llm_connect_producer and args.require_llm_connect:
+        parser.error("producer mode cannot satisfy an external llm-connect requirement")
     required = set()
-    if args.require_pqbox or args.require_llm_connect:
+    if args.require_pqbox or args.require_llm_connect or args.llm_connect_producer:
         required.add("pqbox")
     if args.require_llm_connect:
         required.add("llm-connect")
-    failures = run(args.repo.resolve(), required)
+    failures = run(args.repo.resolve(), required, args.llm_connect_producer)
     for failure in failures:
         print(f"ERROR: {failure}", file=sys.stderr)
     return bool(failures)

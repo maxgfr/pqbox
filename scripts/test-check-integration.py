@@ -12,11 +12,11 @@ spec.loader.exec_module(integration)
 
 
 class LockFileTests(unittest.TestCase):
-    def parse(self, filename, data):
+    def parse(self, filename, data, producer=False):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / filename
             p.write_text(data)
-            return integration.lock_versions(p)
+            return integration.lock_versions(p, producer)
 
     def test_ecosystems(self):
         cases = [
@@ -46,6 +46,41 @@ class LockFileTests(unittest.TestCase):
     def test_legacy_llm_detected(self):
         data = '{"packages": {"llm-connect": ["llm-connect@2.11.1", "", {}]}}'
         self.assertEqual(self.parse("bun.lock", data)["llm-connect"], {(2, 11, 1)})
+
+    def test_llm_connect_producer_workspace(self):
+        lock = {
+            "workspaces": {"packages/llm-connect": {"name": "llm-connect"}},
+            "packages": {
+                "llm-connect": ["llm-connect@workspace:packages/llm-connect"],
+                "pqbox": ["pqbox@1.2.1", "", {}],
+            },
+        }
+        with self.assertRaises(ValueError):
+            self.parse("bun.lock", json.dumps(lock))
+        resolved = self.parse("bun.lock", json.dumps(lock), producer=True)
+        self.assertEqual(resolved["pqbox"], {(1, 2, 1)})
+        self.assertEqual(resolved["llm-connect"], set())
+        lock["packages"]["nested/llm-connect"] = ["llm-connect@2.11.1", "", {}]
+        self.assertEqual(self.parse("bun.lock", json.dumps(lock), producer=True)["llm-connect"], {(2, 11, 1)})
+        lock["packages"]["pqbox"] = ["pqbox@workspace:packages/pqbox"]
+        with self.assertRaises(ValueError):
+            self.parse("bun.lock", json.dumps(lock), producer=True)
+
+    def test_producer_requires_tracked_source_and_external_pqbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            source = repo / "packages/llm-connect"
+            source.mkdir(parents=True)
+            (source / "package.json").write_text('{"name": "llm-connect"}')
+            (repo / "bun.lock").write_text(json.dumps({
+                "workspaces": {"packages/llm-connect": {"name": "llm-connect"}},
+                "packages": {"llm-connect": ["llm-connect@workspace:packages/llm-connect"]},
+            }))
+            subprocess.run(["git", "-C", tmp, "add", "bun.lock"], check=True)
+            self.assertIn("tracked source package", integration.run(repo, {"pqbox"}, True)[0])
+            subprocess.run(["git", "-C", tmp, "add", "packages"], check=True)
+            self.assertIn("No locked pqbox version found", integration.run(repo, {"pqbox"}, True))
 
     def test_yarn_uses_resolved_version(self):
         data = 'pqbox@^1.0.0:\n  version "1.3.0"\n'
