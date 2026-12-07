@@ -11,7 +11,8 @@ experimental suites are not a substitute for standardised primitives.
 
 - Keep app-owned cryptography in PQBox. Do not replace standard TLS, OAuth,
   WebRTC, TOTP, PDF, or other mandated protocol implementations.
-- Use llm-connect 3.0.5 or newer in the same major for application-secret stores.
+- Use the latest compatible PQBox and llm-connect releases for application-secret
+  stores (the December 7 rollout uses PQBox 1.4.0 and llm-connect 3.0.7).
   It can read historical sealed-store records and reseal them with PQBox.
 - Version every format, preserve authenticated historical readers, and commit
   a replacement only after successful decryption and durable storage. Never
@@ -57,7 +58,10 @@ key distribution separately.
   interoperability are separate protocol claims. Do not market the whole
   application as quantum-safe merely because its vault uses PQBox.
 - Keep Cursus on its currently deployed format as explicitly requested by the
-  owner; it is excluded from this portfolio migration.
+  owner. Dependency upgrades must preserve existing ciphertext and frozen format
+  fixtures; the December 7 rollout updates PQBox to 1.4.0 without changing the
+  format. Loyalty Card Vault likewise requires migration tests against its
+  deployed historical vaults.
 
 ## Browser application frames
 
@@ -103,6 +107,9 @@ the provenance or integrity of the resolved packages.
 For GitHub Actions, callers can pin the reusable
 `.github/workflows/consumer-policy.yml` workflow to a reviewed commit of
 maxgfr/pqbox and pass that same commit as `policy-ref`. Set
-`require-llm-connect: true` for a consumer of the shared AI library.
+`require-llm-connect: true` if the direct PQBox consumer also uses the shared
+AI library. Apps that only depend on llm-connect or llm-models do not need a
+separate PQBox workflow or topic; the producer and its lockfile gate cover the
+shared secret store.
 Do not use a floating branch or change the pin without reviewing the policy
 update. The job has read-only repository permissions.
