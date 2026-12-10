@@ -4,29 +4,16 @@ Updated 2026-12-10 by `scripts/watch/upstream_watch.py` ([workflow](https://gith
 
 ## Alerts
 
-- **new** cargo audit: `ecdsa` 0.17.0: yanked yanked
-- **new** cargo audit: `serde` 1.0.229: yanked yanked
-- **new** cargo audit: `serde_core` 1.0.229: yanked yanked
-- **new** cargo audit: `serde_derive` 1.0.229: yanked yanked
-- **new** cargo deny: yanked detected yanked crate (try `cargo update -p ecdsa`)
-- **new** `hqc-kem`: 0.1.0-rc.2 is out (pqbox pins 0.1.0-rc.0).
-- **new** `libcrux-ml-kem`: 0.0.13 is out (pqbox pins 0.0.12).
-- **new** `ml-dsa`: 0.1.3 is out (pqbox pins 0.1.2).
-- **new** HQC: `pqcrypto-hqc` (98,501 recent downloads) overtakes `hqc-kem` (56,893).
-- **new** Classic McEliece: `classic-mceliece-rust` (used by pqbox) has had no release since 2025-02-21.
+- `hqc-kem`: 0.1.0-rc.2 is out (pqbox pins 0.1.0-rc.0).
+- `libcrux-ml-kem`: 0.0.13 is out (pqbox pins 0.0.12).
+- `ml-dsa`: 0.1.3 is out (pqbox pins 0.1.2).
+- HQC: `pqcrypto-hqc` (98,501 recent downloads) overtakes `hqc-kem` (56,893).
+- Classic McEliece: `classic-mceliece-rust` (used by pqbox) has had no release since 2025-02-21.
 
 ## Advisories
 
-- `cargo audit`: 0 vulnerabilities, 4 warnings.
-  - `ecdsa` 0.17.0: yanked yanked
-  - `serde` 1.0.229: yanked yanked
-  - `serde_core` 1.0.229: yanked yanked
-  - `serde_derive` 1.0.229: yanked yanked
-- `cargo deny check advisories`: passed, 4 findings.
-  - yanked: detected yanked crate (try `cargo update -p ecdsa`)
-  - yanked: detected yanked crate (try `cargo update -p serde`)
-  - yanked: detected yanked crate (`cargo update -p serde_core` will most likely not work)
-  - yanked: detected yanked crate (try `cargo update -p serde_derive`)
+- `cargo audit`: 0 vulnerabilities, 0 warnings.
+- `cargo deny check advisories`: passed, 0 findings.
 
 ## Pinned dependencies of `pqbox`
 
@@ -140,4 +127,4 @@ Recent downloads are crates.io's count for the last 90 days. Whole libraries (`a
 | [`argon2`](https://crates.io/crates/argon2) | current | 38,721,613 | 0.6.0 | 2026-08-27 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |
 | [`rust-argon2`](https://crates.io/crates/rust-argon2) | alternative | 4,267,735 | 3.0.0 | 2025-07-17 | [github.com/sru-systems/rust-argon2](https://github.com/sru-systems/rust-argon2) |
 
-<!-- upstream-watch-state: {"alerts": ["audit:yanked:ecdsa:0.17.0", "audit:yanked:serde:1.0.229", "audit:yanked:serde_core:1.0.229", "audit:yanked:serde_derive:1.0.229", "deny:yanked", "overtake:HQC:pqcrypto-hqc", "stale:classic-mceliece-rust", "update:hqc-kem:0.1.0-rc.2", "update:libcrux-ml-kem:0.0.13", "update:ml-dsa:0.1.3"], "hqc": ["backbone-hqc", "hqc-kem", "hqc-rs", "hqckem-ref", "hqcr", "lib-q-hqc", "lib-q-hqc-traits", "oqs-native-hqc", "pqcrypto-hqc", "pqcrypto-hqc-wasi", "tafrah-hqc"]} -->
+<!-- upstream-watch-state: {"alerts": ["overtake:HQC:pqcrypto-hqc", "stale:classic-mceliece-rust", "update:hqc-kem:0.1.0-rc.2", "update:libcrux-ml-kem:0.0.13", "update:ml-dsa:0.1.3"], "hqc": ["backbone-hqc", "hqc-kem", "hqc-rs", "hqckem-ref", "hqcr", "lib-q-hqc", "lib-q-hqc-traits", "oqs-native-hqc", "pqcrypto-hqc", "pqcrypto-hqc-wasi", "tafrah-hqc"]} -->
