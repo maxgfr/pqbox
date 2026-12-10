@@ -3,16 +3,22 @@ name: Upstream watch
 # Every day, so that an advisory against a version pqbox pins surfaces within a day: advisories
 # (cargo audit, cargo deny), new releases of the crates pqbox pins (a pre-release going stable,
 # such as slh-dsa 0.2.0), and how the alternatives in scripts/watch/candidates.toml compare. The
-# report goes to one issue, "Upstream watch report" (label upstream-watch), which is updated on
-# every run and gets a comment only when a new alert appears.
+# report lives in docs/UPSTREAM_WATCH.md. When its alerts change (one appears or goes away), the
+# script commits the new report to the branch upstream-watch/report and opens, or updates, one
+# pull request (label upstream-watch); this workflow then enables auto-merge on it (squash, once
+# every required check passes) and starts CI on the branch.
+#
+# A pull request opened with GITHUB_TOKEN starts no workflow, so its required checks would never
+# run: CI is started by hand (workflow_dispatch, the one event GITHUB_TOKEN may trigger) on the
+# branch, and its checks land on the pull request's head commit. The merge made by GITHUB_TOKEN
+# starts no workflow on main either, which suits a report: a chore commit releases nothing.
+# Needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings.
 on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: upstream-watch
@@ -24,6 +30,10 @@ jobs:
     if: github.repository == 'maxgfr/pqbox'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +41,31 @@ jobs:
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: cargo-audit@0.22.2,cargo-deny@0.22.2
-      - env:
+      - id: watch
+        env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/watch/upstream_watch.py
+      - name: Auto-merge the report pull request and run CI on it
+        if: steps.watch.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ steps.watch.outputs.pr }}
+        run: |
+          # Without a required check on main, gh would merge at once instead of waiting for CI.
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
+            --jq '[.[] | select(.type == "required_status_checks")] | length')
+          if [ "$required" -eq 0 ]; then
+            echo "::error::main requires no status check, so auto-merge would not wait for CI; not merging"
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PR"
+          # CI once per head commit: a run of the day before already covers an unchanged branch.
+          branch=$(gh pr view "$PR" --json headRefName --jq .headRefName)
+          sha=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$(gh run list --workflow ci.yml --commit "$sha" --json databaseId --jq length)" -gt 0 ]; then
+            echo "CI already ran for $sha"
+          else
+            gh workflow run ci.yml --ref "$branch"
+            echo "started CI on $branch ($sha)"
+          fi

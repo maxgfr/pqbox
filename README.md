@@ -467,7 +467,9 @@ its deterministic expansion is pinned to the draft backend. The body layouts are
 pqbox stands on these projects. The versions are pinned in the `Cargo.toml` files (exactly, with
 `=`, for every cryptographic crate); Dependabot proposes updates, and a daily
 [upstream watch](.github/workflows/upstream-watch.yml) reports advisories, new releases and
-alternatives ([`scripts/watch/`](scripts/watch)). [`docs/BACKENDS.md`](docs/BACKENDS.md) compares
+alternatives ([`scripts/watch/`](scripts/watch)) in
+[`docs/UPSTREAM_WATCH.md`](docs/UPSTREAM_WATCH.md), rewritten by an auto-merged pull request
+whenever its alerts change. [`docs/BACKENDS.md`](docs/BACKENDS.md) compares
 the backends with the alternatives (RustCrypto, libcrux and AWS-LC), and explains the move of
 ML-KEM-1024 to libcrux.
 
