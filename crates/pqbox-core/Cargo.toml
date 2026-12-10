@@ -71,7 +71,7 @@ all-features = true
 [dev-dependencies]
 # RustCrypto's ML-KEM, which `x-wing` uses, checked directly against the official vectors.
 ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64ct = "1.8.3"
