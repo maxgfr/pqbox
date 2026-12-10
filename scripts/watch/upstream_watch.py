@@ -14,7 +14,7 @@
 5. When the alerts differ from main's report (an alert appeared or went away), resets the branch
    upstream-watch/report onto main, commits the new report there through the GitHub API (so
    GitHub signs the commit) and opens, or updates, ONE pull request from it. The workflow then
-   enables auto-merge on it and starts CI on the branch. When the alerts match main's again, an
+   enables auto-merge on it and approves its CI run. When the alerts match main's again, an
    open report pull request is closed. Download counts change every day: they alone never open
    a pull request.
 
