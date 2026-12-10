@@ -16,7 +16,7 @@ criterion = { version = "0.8.2", default-features = false }
 ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 # The alternatives.
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
