@@ -9,18 +9,24 @@
    release and repository of the current crate and its alternatives, and flags an alternative
    that overtakes the current crate in recent downloads, a current crate with no release in 12
    months, and any new HQC crate.
-4. Writes a markdown report to ONE issue titled "Upstream watch report" (label upstream-watch),
-   creating it if needed, and comments on it only when an alert appears that the previous report
-   did not have. The alerts of the last report are kept in a hidden comment in the issue body.
+4. Renders a markdown report for docs/UPSTREAM_WATCH.md. The alerts of a report are kept in a
+   hidden comment at the end of that file; the copy committed on main is the reference.
+5. When the alerts differ from main's report (an alert appeared or went away), resets the branch
+   upstream-watch/report onto main, commits the new report there through the GitHub API (so
+   GitHub signs the commit) and opens, or updates, ONE pull request from it. The workflow then
+   enables auto-merge on it and starts CI on the branch. When the alerts match main's again, an
+   open report pull request is closed. Download counts change every day: they alone never open
+   a pull request.
 
 Usage:
-  scripts/watch/upstream_watch.py --dry-run     # print the report, touch nothing
+  scripts/watch/upstream_watch.py --dry-run     # print the report, touch no file or pull request
   GITHUB_TOKEN=... GITHUB_REPOSITORY=owner/repo scripts/watch/upstream_watch.py
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -38,7 +44,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "pqbox-upstream-watch (github.com/maxgfr/pqbox)"
-ISSUE_TITLE = "Upstream watch report"
+REPORT_TITLE = "Upstream watch report"
+REPORT_PATH = "docs/UPSTREAM_WATCH.md"
+BRANCH = "upstream-watch/report"
+PR_TITLE = "chore(watch): update the upstream watch report"
 LABEL = "upstream-watch"
 STATE_RE = re.compile(r"<!-- upstream-watch-state: (.*?) -->", re.S)
 STALE_AFTER = dt.timedelta(days=365)
@@ -365,14 +374,29 @@ def check_candidates(report: Report, cio: CratesIo, previous_hqc: list[str] | No
     report.sections.append("\n".join(lines))
 
 
+def report_state(report: Report) -> dict:
+    return {"alerts": sorted(a.key for a in report.alerts), "hqc": report.known_hqc}
+
+
+def state_of(text: str) -> dict | None:
+    m = STATE_RE.search(text)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+
+
 def render(report: Report, new_keys: set[str], repo: str) -> str:
     today = dt.date.today().isoformat()
     head = [
-        f"# {ISSUE_TITLE}",
+        f"# {REPORT_TITLE}",
         "",
         f"Updated {today} by `scripts/watch/upstream_watch.py` "
         f"([workflow](https://github.com/{repo}/blob/main/.github/workflows/upstream-watch.yml)). "
-        "This issue is rewritten every day; a comment is added only when a new alert appears.",
+        "The watch runs every day and rewrites this file through an auto-merged pull request "
+        "whenever the alerts change; alerts marked **new** were not in the previous report.",
         "",
         "## Alerts",
         "",
@@ -381,8 +405,21 @@ def render(report: Report, new_keys: set[str], repo: str) -> str:
         head += [f"- {'**new** ' if a.key in new_keys else ''}{a.text}" for a in report.alerts]
     else:
         head.append("None.")
-    state = json.dumps({"alerts": sorted(a.key for a in report.alerts), "hqc": report.known_hqc}, sort_keys=True)
+    state = json.dumps(report_state(report), sort_keys=True)
     return "\n".join(head) + "\n\n" + "\n\n".join(report.sections) + f"\n\n<!-- upstream-watch-state: {state} -->\n"
+
+
+def pr_body(new_alerts: list[Alert], gone: list[str], count: int) -> str:
+    lines = [
+        f"The daily upstream watch found a change in its alerts and rewrites `{REPORT_PATH}` "
+        f"({count} alerts in all). Auto-merge is on: this pull request merges once CI passes.",
+        "",
+    ]
+    if new_alerts:
+        lines += ["New alerts:", ""] + [f"- {a.text}" for a in new_alerts] + [""]
+    if gone:
+        lines += ["Alerts gone since the last report:", ""] + [f"- `{k}`" for k in gone] + [""]
+    return "\n".join(lines)
 
 
 # --- GitHub ---------------------------------------------------------------------------------
@@ -408,12 +445,6 @@ class GitHub:
             text = resp.read()
             return json.loads(text) if text else None
 
-    def find_issue(self) -> dict | None:
-        for issue in self.call("GET", f"/issues?state=all&labels={LABEL}&per_page=100") or []:
-            if issue.get("title") == ISSUE_TITLE and "pull_request" not in issue:
-                return issue
-        return None
-
     def ensure_label(self) -> None:
         try:
             self.call("POST", "/labels", {"name": LABEL, "color": "0e8a16", "description": "Daily upstream watch"})
@@ -421,22 +452,57 @@ class GitHub:
             if e.code != 422:  # 422: it exists already
                 raise
 
+    def open_pr(self) -> dict | None:
+        owner = self.repo.split("/")[0]
+        pulls = self.call("GET", f"/pulls?state=open&head={owner}:{urllib.parse.quote(BRANCH)}&per_page=1") or []
+        return pulls[0] if pulls else None
 
-def previous_state(issue: dict | None) -> dict | None:
-    if not issue:
-        return None
-    m = STATE_RE.search(issue.get("body") or "")
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(1))
-    except json.JSONDecodeError:
-        return None
+    def file_on_branch(self, path: str) -> tuple[str | None, str]:
+        """The blob sha and text of a file on BRANCH; (None, "") when it is absent."""
+        try:
+            data = self.call("GET", f"/contents/{path}?ref={urllib.parse.quote(BRANCH)}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None, ""
+            raise
+        return data["sha"], base64.b64decode(data.get("content") or "").decode()
+
+    def reset_branch(self) -> None:
+        """Points BRANCH at main's head, creating the branch if needed."""
+        main_sha = self.call("GET", "/git/ref/heads/main")["object"]["sha"]
+        try:
+            self.call("PATCH", f"/git/refs/heads/{BRANCH}", {"sha": main_sha, "force": True})
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 422):  # 404 or 422: no such branch yet
+                raise
+            self.call("POST", "/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
+
+    def commit_file(self, path: str, text: str, message: str) -> None:
+        sha, _ = self.file_on_branch(path)
+        body = {"message": message, "content": base64.b64encode(text.encode()).decode(), "branch": BRANCH}
+        if sha:
+            body["sha"] = sha
+        self.call("PUT", f"/contents/{path}", body)
+
+    def close_pr(self, number: int, reason: str) -> None:
+        self.call("POST", f"/issues/{number}/comments", {"body": reason})
+        self.call("PATCH", f"/pulls/{number}", {"state": "closed"})
+        try:
+            self.call("DELETE", f"/git/refs/heads/{BRANCH}")
+        except urllib.error.HTTPError:
+            pass  # gone already
+
+
+def set_output(name: str, value: str) -> None:
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{name}={value}\n")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="print the report instead of updating the issue")
+    parser.add_argument("--dry-run", action="store_true", help="print the report, touch no file or pull request")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "maxgfr/pqbox"))
     args = parser.parse_args()
 
@@ -445,8 +511,9 @@ def main() -> int:
     if gh and not token:
         parser.error("GITHUB_TOKEN is required unless --dry-run")
 
-    issue = gh.find_issue() if gh else None
-    state = previous_state(issue)
+    # The report committed on main (the workflow's checkout) is the reference.
+    report_file = ROOT / REPORT_PATH
+    state = state_of(report_file.read_text(encoding="utf-8")) if report_file.exists() else None
     previous_alerts = set(state.get("alerts", [])) if state else set()
     # The first run records the HQC crates that exist; later runs flag the ones that appear.
     previous_hqc = state.get("hqc") if state else None
@@ -458,27 +525,47 @@ def main() -> int:
     check_candidates(report, cio, previous_hqc)
 
     new_alerts = [a for a in report.alerts if a.key not in previous_alerts]
+    gone = sorted(previous_alerts - {a.key for a in report.alerts})
     body = render(report, {a.key for a in new_alerts}, args.repo)
+    changed = state != report_state(report)
 
     if gh is None:
-        print(body)
-        print(f"[dry run] {len(report.alerts)} alerts, {len(new_alerts)} new since the issue's last report", file=sys.stderr)
+        print(body, end="")
+        print(
+            f"[dry run] {len(report.alerts)} alerts, {len(new_alerts)} new and {len(gone)} gone "
+            f"since {REPORT_PATH}; a pull request would be {'opened' if changed else 'skipped'}",
+            file=sys.stderr,
+        )
         return 0
 
-    gh.ensure_label()
-    if issue is None:
-        issue = gh.call("POST", "/issues", {"title": ISSUE_TITLE, "body": body, "labels": [LABEL]})
-        print(f"created issue #{issue['number']}")
+    set_output("pr", "")
+    pr = gh.open_pr()
+    if not changed:
+        print(f"the alerts match {REPORT_PATH} on main: no pull request")
+        if pr:
+            gh.close_pr(pr["number"], f"The alerts match `{REPORT_PATH}` on main again: nothing to update.")
+            print(f"closed #{pr['number']}")
+        return 0
+
+    # An open pull request that already proposes these alerts is left alone, so that CI does not
+    # run again every day for download counts alone.
+    if pr and state_of(gh.file_on_branch(REPORT_PATH)[1]) == report_state(report):
+        print(f"#{pr['number']} already proposes these alerts")
+        set_output("pr", str(pr["number"]))
+        return 0
+
+    gh.reset_branch()
+    gh.commit_file(REPORT_PATH, body, PR_TITLE)
+    text = pr_body(new_alerts, gone, len(report.alerts))
+    if pr:
+        gh.call("PATCH", f"/pulls/{pr['number']}", {"body": text})
+        print(f"updated #{pr['number']}")
     else:
-        update = {"body": body}
-        if issue.get("state") == "closed" and new_alerts:
-            update["state"] = "open"
-        gh.call("PATCH", f"/issues/{issue['number']}", update)
-        print(f"updated issue #{issue['number']}")
-        if new_alerts:
-            comment = "New upstream alerts this week:\n\n" + "\n".join(f"- {a.text}" for a in new_alerts)
-            gh.call("POST", f"/issues/{issue['number']}/comments", {"body": comment})
-            print(f"commented: {len(new_alerts)} new alerts")
+        pr = gh.call("POST", "/pulls", {"title": PR_TITLE, "head": BRANCH, "base": "main", "body": text})
+        gh.ensure_label()
+        gh.call("POST", f"/issues/{pr['number']}/labels", {"labels": [LABEL]})
+        print(f"opened #{pr['number']}")
+    set_output("pr", str(pr["number"]))
     return 0
 
 
