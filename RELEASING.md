@@ -203,16 +203,19 @@ one releases a new pqbox, whose crates pin their dependencies exactly; the other
 `ci` commits that release nothing.
 
 [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) enables auto-merge
-(squash) for patch updates and for minor updates of crates at 1.0 or later and of npm, pip and
-Actions packages. Everything else, including minor bumps of 0.x crates (breaking under Cargo's
-rules, which covers most RustCrypto crates), majors and pre-releases, gets the `needs-review`
-label. The ruleset "main: CI must pass" holds the merge until every CI job passes (the workflow
+(squash) on every Dependabot pull request, breaking ones included: minor bumps of 0.x crates
+(breaking under Cargo's rules, which covers most RustCrypto crates), 0.0.x bumps (libcrux),
+majors and pre-releases. CI is the gate: the ruleset "main: CI must pass" holds the merge until
+every required job passes (tests with and without the suite features, interop, fuzzing,
+cargo-audit, cargo-deny, and no benchmark more than 10% slower in instructions than on `main`),
+so a bump that breaks the API, a test or performance stays open with a red CI (the workflow
 refuses to enable auto-merge if `main` requires no check, since `gh pr merge --auto` would then
-merge at once). On top of Dependabot's cooldown, it enables auto-merge only once every new version
-was published at least 72 hours earlier on its registry (crates.io, npm, PyPI, or the GitHub
-release of an action); a younger or undated one gets the `waiting-cooldown` label and is
-re-checked every day, and security updates are not held. Repository admins bypass the ruleset,
-so they can still push to `main`.
+merge at once). Only an update whose metadata has no new version gets the `needs-review` label.
+The three-day delay is mandatory, security updates included: on top of Dependabot's cooldown, the
+workflow enables auto-merge only once every new version was published at least 72 hours earlier
+on its registry (crates.io, npm, PyPI, or the GitHub release of an action); a younger or undated
+one gets the `waiting-cooldown` label and is re-checked every day. Repository admins bypass the
+ruleset, so they can still push to `main`.
 `GITHUB_TOKEN` cannot bypass a ruleset in a personal repository, so `scripts/release-commit.sh`
 makes the version-bump commit on a staging branch, gives it the statuses `main` requires (it only
 changes version numbers of a commit that passed CI), and fast-forwards `main` to it.

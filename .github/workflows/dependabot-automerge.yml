@@ -1,19 +1,19 @@
 name: Dependabot auto-merge
 
-# Enables auto-merge (squash) on a Dependabot pull request when every dependency it updates is:
-#   - a patch update; or
-#   - a minor update of a Rust crate at 1.0 or later, or of an npm, pip or GitHub Actions package.
-# Anything else gets the needs-review label and waits for a human: minor bumps of 0.x crates
-# (breaking under Cargo's semver rules, which covers most RustCrypto crates), majors, pre-releases,
-# updates fetch-metadata cannot classify, and wasm-bindgen (it must match the CLI pinned in CI).
-# The merge itself happens only once every required CI check passes (the ruleset on main).
+# Enables auto-merge (squash) on every Dependabot pull request: patches, minors, majors, breaking
+# bumps of 0.x and 0.0.x crates (most RustCrypto crates, libcrux) and pre-releases alike. CI is
+# the gate: the ruleset on main holds the merge until every required check passes (tests with and
+# without the suite features, interop across Rust, Python and JavaScript, fuzzing, cargo-audit,
+# cargo-deny, and no benchmark running more than 10% more instructions than on main). A bump that
+# breaks the API or a test, or regresses, stays open with a red CI. Only an update fetch-metadata
+# cannot read (no new version) gets the needs-review label and waits for a human.
 #
-# On top of Dependabot's own cooldown (three days, in dependabot.yml), auto-merge is enabled only
-# once every new version was published at least 72 hours ago on its registry (crates.io, npm,
-# PyPI, or the GitHub release or annotated tag of an action). A younger version, or one whose date
-# cannot be found, gets the waiting-cooldown label instead; the scheduled run below re-runs the
-# check on those pull requests every day until they pass. Security updates are not held, as
-# Dependabot's cooldown does not hold them either.
+# The three-day delay is mandatory, security updates included: on top of Dependabot's own
+# cooldown (dependabot.yml), auto-merge is enabled only once every new version was published at
+# least 72 hours ago on its registry (crates.io, npm, PyPI, or the GitHub release or annotated tag
+# of an action). A younger version, or one whose date cannot be found, gets the waiting-cooldown
+# label instead; the scheduled run below re-runs the check on those pull requests every day until
+# they pass.
 #
 # Merges made with GITHUB_TOKEN start no workflow, so the push to main would run neither CI nor
 # Release. With a DEPENDABOT_AUTOMERGE_TOKEN Dependabot secret (a GitHub App or fine-grained token
@@ -53,23 +53,19 @@ jobs:
         env:
           DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
-          # Prints one line per dependency, "merge" or "review", with the reason.
+          # Prints one line per dependency, "merge" or "review", with the kind of update. Every
+          # kind merges once CI passes; the kind is only logged.
           verdicts=$(jq -r '
-            def major: (. // "" | ltrimstr("v") | split(".")[0] | tonumber? // -1);
             def prerelease: (. // "" | test("-"));
             def zero_zero: (. // "" | ltrimstr("v") | split(".") | .[0] == "0" and .[1] == "0");
+            def zero: (. // "" | ltrimstr("v") | split(".") | .[0] == "0");
             .[] | . as $d
-            | (if ($d.dependencyName | test("^(wasm-bindgen|js-sys)$")) then "review (must match the wasm-bindgen CLI in CI)"
-               elif ($d.newVersion | prerelease) or ($d.prevVersion | prerelease) then "review (pre-release)"
-               elif $d.updateType == "version-update:semver-patch" then
-                 (if $d.packageEcosystem == "cargo" and ($d.prevVersion | zero_zero)
-                  then "review (0.0.x: every bump is breaking)" else "merge (patch)" end)
-               elif $d.updateType == "version-update:semver-minor" then
-                 (if $d.packageEcosystem == "cargo" then
-                    (if ($d.prevVersion | major) >= 1 then "merge (minor of a crate >= 1.0)"
-                     else "review (minor of a 0.x crate: breaking)" end)
-                  else "merge (minor)" end)
-               else "review (\($d.updateType // "unknown update type"))" end)
+            | (if ($d.newVersion // "") == "" then "review (no new version in the metadata)"
+               elif ($d.newVersion | prerelease) or ($d.prevVersion | prerelease) then "merge (pre-release)"
+               elif $d.packageEcosystem == "cargo" and ($d.prevVersion | zero_zero) then "merge (0.0.x: breaking)"
+               elif $d.updateType == "version-update:semver-minor" and $d.packageEcosystem == "cargo"
+                 and ($d.prevVersion | zero) then "merge (minor of a 0.x crate: breaking)"
+               else "merge (\($d.updateType // "unknown update type" | ltrimstr("version-update:")))" end)
             | "\(.) \($d.packageEcosystem) \($d.dependencyName) \($d.prevVersion // "?") -> \($d.newVersion // "?")"
           ' <<<"$DEPENDENCIES")
           echo "$verdicts"
@@ -109,28 +105,15 @@ jobs:
                 done ;;
             esac
           }
-          # A security update: fetch-metadata's ghsaId (set only with alert-lookup, which needs a
-          # PAT or App token), or a reviewed GitHub advisory affecting the previous version.
-          security_fix() { # ecosystem name prev-version ghsa-id
-            [ -z "$4" ] || return 0
-            local ecosystem
-            case "$1" in
-              cargo) ecosystem=rust ;; npm_and_yarn) ecosystem=npm ;; pip) ecosystem=pip ;;
-              github_actions) ecosystem=actions ;; *) return 1 ;;
-            esac
-            [ "$(gh api -X GET /advisories -f ecosystem="$ecosystem" -f affects="$2@$3" -f per_page=1 \
-              --jq 'length' 2>/dev/null || echo 0)" -gt 0 ]
-          }
+          # No exception, security updates included: every new version waits its 72 hours.
           now=$(date -u +%s)
-          lines=$(jq -r '.[] | [.packageEcosystem, .dependencyName, .newVersion // "", .prevVersion // "", .ghsaId // ""] | @tsv' <<<"$DEPENDENCIES")
+          lines=$(jq -r '.[] | [.packageEcosystem, .dependencyName, .newVersion // ""] | @tsv' <<<"$DEPENDENCIES")
           verdicts=""
-          while IFS=$'\t' read -r ecosystem name version prev ghsa; do
+          while IFS=$'\t' read -r ecosystem name version; do
             [ -n "$name" ] || continue
             line="$ecosystem $name $version"
             if ! [[ "$name" =~ ^[A-Za-z0-9@._/-]+$ && "$version" =~ ^[A-Za-z0-9.+_-]+$ ]]; then
               verdicts+="unknown (unexpected name or version) $line"$'\n'
-            elif [ -n "$prev" ] && security_fix "$ecosystem" "$name" "$prev" "$ghsa"; then
-              verdicts+="ok (security update, not held) $line"$'\n'
             else
               published=$(published_at "$ecosystem" "$name" "$version") || published=""
               if [ -z "$published" ] || ! seconds=$(date -u -d "$published" +%s 2>/dev/null); then
@@ -163,6 +146,7 @@ jobs:
             exit 1
           fi
           gh pr edit "$PR" --remove-label waiting-cooldown 2>/dev/null || true
+          gh pr edit "$PR" --remove-label needs-review 2>/dev/null || true
           gh pr merge --auto --squash "$PR"
       - name: Hold until every new version is three days old
         if: steps.decide.outputs.decision == 'merge' && steps.age.outputs.old-enough != 'true'
