@@ -521,9 +521,9 @@ pqbox selftest                                   <span class="c"># offline; exit
         and npm package use the formally verified field arithmetic synthesized by fiat-crypto for
         P-384 and Curve25519 (same bytes as the default backends), compile only the portable code
         of libcrux, and are built from the lockfile (<code>--locked</code>).</li>
-      <li><strong>Update cooldown.</strong> Dependabot proposes a new version only three days
-        after it is published (security updates excepted), so a compromised release has time to
-        be noticed and yanked.</li>
+      <li><strong>Update cooldown.</strong> No new version is merged before it is three days
+        old, security updates included, so a compromised release has time to be noticed and
+        yanked.</li>
       <li><strong>Watch.</strong> <code>cargo-deny</code> and <code>cargo-audit</code> run in CI
         (<code>cargo-deny</code> also bans C crypto libraries such as OpenSSL and AWS-LC, and
         allows build scripts only in a reviewed list of crates),

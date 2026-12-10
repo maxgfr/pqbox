@@ -1,7 +1,5 @@
-# Dependency updates (replaces Renovate). .github/workflows/dependabot-automerge.yml merges patch
-# updates, and minor updates of crates at 1.0 or later and of npm, pip and Actions packages, once
-# CI is green; everything else (0.x minor bumps, which are breaking, and majors) is labelled
-# needs-review.
+# Dependency updates (replaces Renovate). .github/workflows/dependabot-automerge.yml merges every
+# update, breaking ones included, once CI is green and every new version is three days old.
 #
 # Commit messages are conventional: runtime Rust dependencies are `fix(deps)`, so that
 # semantic-release publishes a new pqbox (the crates pin them exactly, and the wheels, the npm
@@ -14,8 +12,9 @@ updates:
     directory: /
     schedule:
       interval: daily
-    # A new version is only proposed three days after it is published (security updates are not
-    # delayed), so a compromised release has time to be noticed and yanked.
+    # A new version is only proposed three days after it is published, so a compromised release
+    # has time to be noticed and yanked. Dependabot opens security updates at once, but
+    # dependabot-automerge.yml holds their merge for the same three days.
     cooldown:
       default-days: 3
     commit-message:
@@ -65,11 +64,12 @@ updates:
           - crypto-common
       # Cryspen's libcrux: libcrux-ml-kem (ML-KEM-1024 in pqbox), the crates it pins exactly, and
       # libcrux-ml-dsa of the backend comparison, kept on the same release. Every 0.0.x bump is
-      # breaking, so dependabot-automerge.yml always leaves these for review.
+      # breaking: it merges on its own only if CI passes unchanged.
       libcrux:
         patterns:
           - libcrux-*
-      # Must match the wasm-bindgen CLI pinned in ci.yml and release.yml: always reviewed.
+      # Must match the wasm-bindgen CLI pinned in ci.yml and release.yml: CI fails on a mismatch,
+      # so such a bump stays open until the CLI pin is moved with it, by hand.
       wasm-bindgen:
         patterns:
           - wasm-bindgen
