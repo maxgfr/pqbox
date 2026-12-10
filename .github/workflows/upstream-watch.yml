@@ -6,12 +6,13 @@ name: Upstream watch
 # report lives in docs/UPSTREAM_WATCH.md. When its alerts change (one appears or goes away), the
 # script commits the new report to the branch upstream-watch/report and opens, or updates, one
 # pull request (label upstream-watch); this workflow then enables auto-merge on it (squash, once
-# every required check passes) and starts CI on the branch.
+# every required check passes) and lets its CI run.
 #
-# A pull request opened with GITHUB_TOKEN starts no workflow, so its required checks would never
-# run: CI is started by hand (workflow_dispatch, the one event GITHUB_TOKEN may trigger) on the
-# branch, and its checks land on the pull request's head commit. The merge made by GITHUB_TOKEN
-# starts no workflow on main either, which suits a report: a chore commit releases nothing.
+# GitHub holds the workflow runs of a pull request opened with GITHUB_TOKEN for approval
+# (action_required), so its required checks would never report: this workflow approves the CI
+# run of the pull request's head commit. Running CI by workflow_dispatch instead does not help:
+# those checks land on the commit but are not counted for the pull request. The merge made with
+# GITHUB_TOKEN starts no workflow on main, which suits a report: a chore commit releases nothing.
 # Needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings.
 on:
   schedule:
@@ -45,7 +46,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/watch/upstream_watch.py
-      - name: Auto-merge the report pull request and run CI on it
+      - name: Auto-merge the report pull request and approve its CI run
         if: steps.watch.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,12 +61,21 @@ jobs:
             exit 1
           fi
           gh pr merge --auto --squash "$PR"
-          # CI once per head commit: a run of the day before already covers an unchanged branch.
-          branch=$(gh pr view "$PR" --json headRefName --jq .headRefName)
+          # The pull request's CI run appears within seconds of the push; it is approved once, so
+          # a run left from the day before (approved, running or finished) is left alone.
           sha=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          if [ "$(gh run list --workflow ci.yml --commit "$sha" --json databaseId --jq length)" -gt 0 ]; then
-            echo "CI already ran for $sha"
+          for _ in $(seq 18); do
+            read -r run conclusion < <(gh run list --workflow ci.yml --event pull_request --commit "$sha" \
+              --json databaseId,conclusion --jq '.[0] // empty | "\(.databaseId) \(.conclusion)"') || true
+            [ -z "${run:-}" ] || break
+            sleep 10
+          done
+          if [ -z "${run:-}" ]; then
+            echo "::error::#$PR: no CI run for $sha; approve or start one by hand"
+            exit 1
+          elif [ "$conclusion" = action_required ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/approve" > /dev/null
+            echo "#$PR: approved CI run $run for $sha"
           else
-            gh workflow run ci.yml --ref "$branch"
-            echo "started CI on $branch ($sha)"
+            echo "#$PR: CI run $run for $sha needs no approval (${conclusion:-in progress})"
           fi

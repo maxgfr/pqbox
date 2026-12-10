@@ -5,8 +5,7 @@ on:
   push:
     branches: [main]
   # Started on main by dependabot-post-merge.yml after a Dependabot auto-merge, whose push starts
-  # no workflow on its own, and on upstream-watch/report by upstream-watch.yml, whose pull request
-  # (opened with GITHUB_TOKEN) starts none either.
+  # no workflow on its own.
   workflow_dispatch:
 
 permissions:
