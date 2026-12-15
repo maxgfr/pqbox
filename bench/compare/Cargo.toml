@@ -21,7 +21,7 @@ rand_core = "=0.10.1"
 # The alternatives.
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
-aws-lc-rs = "=1.19.0"
+aws-lc-rs = "=1.20.0"
 
 # libcrux's vectorized code: NEON on aarch64, AVX2 on x86_64 (picked at run time when the CPU has it).
 [target.'cfg(target_arch = "aarch64")'.dev-dependencies]
