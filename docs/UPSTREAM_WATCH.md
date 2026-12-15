@@ -1,13 +1,12 @@
 # Upstream watch report
 
-Updated 2026-12-10 by `scripts/watch/upstream_watch.py` ([workflow](https://github.com/maxgfr/pqbox/blob/main/.github/workflows/upstream-watch.yml)). The watch runs every day and rewrites this file through an auto-merged pull request whenever the alerts change; alerts marked **new** were not in the previous report.
+Updated 2026-12-15 by `scripts/watch/upstream_watch.py` ([workflow](https://github.com/maxgfr/pqbox/blob/main/.github/workflows/upstream-watch.yml)). The watch runs every day and rewrites this file through an auto-merged pull request whenever the alerts change; alerts marked **new** were not in the previous report.
 
 ## Alerts
 
-- `hqc-kem`: 0.1.0-rc.2 is out (pqbox pins 0.1.0-rc.0).
 - `libcrux-ml-kem`: 0.0.13 is out (pqbox pins 0.0.12).
 - `ml-dsa`: 0.1.3 is out (pqbox pins 0.1.2).
-- HQC: `pqcrypto-hqc` (98,701 recent downloads) overtakes `hqc-kem` (57,075).
+- HQC: `pqcrypto-hqc` (98,773 recent downloads) overtakes `hqc-kem` (61,305).
 - Classic McEliece: `classic-mceliece-rust` (used by pqbox) has had no release since 2025-02-21.
 
 ## Advisories
@@ -27,7 +26,7 @@ Updated 2026-12-10 by `scripts/watch/upstream_watch.py` ([workflow](https://gith
 | [`ed25519-dalek`](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) | 3.0.0 | 3.0.0 | - | 2026-07-06 | up to date |
 | [`hkdf`](https://github.com/RustCrypto/KDFs/) | 0.13.0 | 0.13.0 | - | 2026-03-30 | up to date |
 | [`hmac`](https://github.com/RustCrypto/MACs) | 0.13.0 | 0.13.0 | - | 2026-03-29 | up to date |
-| [`hqc-kem`](https://github.com/RustCrypto/KEMs) | 0.1.0-rc.0 | - | 0.1.0-rc.2 | 2026-12-09 | **newer pre-release: 0.1.0-rc.2** |
+| [`hqc-kem`](https://github.com/RustCrypto/KEMs) | 0.1.0-rc.2 | - | 0.1.0-rc.2 | 2026-12-09 | up to date |
 | [`libcrux-ml-kem`](https://github.com/celabshq/libcrux) | 0.0.12 | 0.0.13 | - | 2026-12-09 | **newer stable: 0.0.13** |
 | [`ml-dsa`](https://github.com/RustCrypto/signatures) | 0.1.2 | 0.1.3 | - | 2026-12-09 | **newer stable: 0.1.3** |
 | [`p384`](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | 0.14.0 | - | 2026-07-06 | up to date |
@@ -48,83 +47,83 @@ Recent downloads are crates.io's count for the last 90 days. Whole libraries (`a
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`libcrux-ml-kem`](https://crates.io/crates/libcrux-ml-kem) | current | 2,821,803 | 0.0.13 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
-| [`ml-kem`](https://crates.io/crates/ml-kem) | current | 14,985,701 | 0.3.7 | 2026-12-09 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
-| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 146,284,954 | 1.19.0 | 2026-10-28 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
-| [`oqs`](https://crates.io/crates/oqs) | library | 177,572 | 0.11.0 | 2025-05-01 | [github.com/open-quantum-safe/liboqs-rust](https://github.com/open-quantum-safe/liboqs-rust) |
+| [`libcrux-ml-kem`](https://crates.io/crates/libcrux-ml-kem) | current | 2,905,513 | 0.0.13 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
+| [`ml-kem`](https://crates.io/crates/ml-kem) | current | 15,858,095 | 0.3.8 | 2026-12-12 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
+| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 150,490,493 | 1.20.0 | 2026-12-12 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
+| [`oqs`](https://crates.io/crates/oqs) | library | 206,714 | 0.11.0 | 2025-05-01 | [github.com/open-quantum-safe/liboqs-rust](https://github.com/open-quantum-safe/liboqs-rust) |
 
 ### ML-DSA
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`ml-dsa`](https://crates.io/crates/ml-dsa) | current | 5,603,345 | 0.1.3 | 2026-12-09 | [github.com/RustCrypto/signatures](https://github.com/RustCrypto/signatures) |
-| [`libcrux-ml-dsa`](https://crates.io/crates/libcrux-ml-dsa) | alternative | 370,703 | 0.0.13 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
-| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 146,284,954 | 1.19.0 | 2026-10-28 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
-| [`fips204`](https://crates.io/crates/fips204) | alternative | 1,079,967 | 0.5.0 | 2026-10-23 | [github.com/integritychain/fips204](https://github.com/integritychain/fips204) |
+| [`ml-dsa`](https://crates.io/crates/ml-dsa) | current | 6,168,199 | 0.1.3 | 2026-12-09 | [github.com/RustCrypto/signatures](https://github.com/RustCrypto/signatures) |
+| [`libcrux-ml-dsa`](https://crates.io/crates/libcrux-ml-dsa) | alternative | 424,362 | 0.0.13 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
+| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 150,490,493 | 1.20.0 | 2026-12-12 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
+| [`fips204`](https://crates.io/crates/fips204) | alternative | 1,181,235 | 0.5.1 | 2026-12-13 | [github.com/integritychain/fips204](https://github.com/integritychain/fips204) |
 
 ### SLH-DSA
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`slh-dsa`](https://crates.io/crates/slh-dsa) | current | 1,135,540 | 0.2.0 | 2026-12-03 | [github.com/RustCrypto/signatures](https://github.com/RustCrypto/signatures) |
-| [`fips205`](https://crates.io/crates/fips205) | alternative | 705,065 | 0.5.0 | 2026-10-23 | [github.com/integritychain/fips205](https://github.com/integritychain/fips205) |
+| [`slh-dsa`](https://crates.io/crates/slh-dsa) | current | 1,258,756 | 0.2.0 | 2026-12-03 | [github.com/RustCrypto/signatures](https://github.com/RustCrypto/signatures) |
+| [`fips205`](https://crates.io/crates/fips205) | alternative | 759,283 | 0.5.0 | 2026-10-23 | [github.com/integritychain/fips205](https://github.com/integritychain/fips205) |
 
 ### X-Wing
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`x-wing`](https://crates.io/crates/x-wing) | current | 2,565,501 | 0.1.1 | 2026-10-01 | [github.com/RustCrypto/KEMs/tree/master/x-wing](https://github.com/RustCrypto/KEMs/tree/master/x-wing) |
+| [`x-wing`](https://crates.io/crates/x-wing) | current | 2,814,078 | 0.1.1 | 2026-10-01 | [github.com/RustCrypto/KEMs/tree/master/x-wing](https://github.com/RustCrypto/KEMs/tree/master/x-wing) |
 
 ### HQC
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`hqc-kem`](https://crates.io/crates/hqc-kem) | current | 57,075 | 0.1.0-rc.2 | 2026-12-09 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
-| [`backbone-hqc`](https://crates.io/crates/backbone-hqc) | alternative | 807 | 0.2.0 | 2026-08-12 | [github.com/backbone-hq/pqcrypto-rust](https://github.com/backbone-hq/pqcrypto-rust) |
+| [`hqc-kem`](https://crates.io/crates/hqc-kem) | current | 61,305 | 0.1.0-rc.2 | 2026-12-09 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
+| [`backbone-hqc`](https://crates.io/crates/backbone-hqc) | alternative | 1,158 | 0.2.0 | 2026-08-12 | [github.com/backbone-hq/pqcrypto-rust](https://github.com/backbone-hq/pqcrypto-rust) |
 | [`hqc-rs`](https://crates.io/crates/hqc-rs) | alternative | 4 | 0.1.0 | 2025-04-02 | - |
-| [`hqckem-ref`](https://crates.io/crates/hqckem-ref) | alternative | 368 | 0.0.2 | 2026-09-02 | [github.com/kriskwiatkowski/hqckem-ref](https://github.com/kriskwiatkowski/hqckem-ref) |
-| [`hqcr`](https://crates.io/crates/hqcr) | alternative | 51 | 0.3.0 | 2026-06-23 | - |
-| [`lib-q-hqc`](https://crates.io/crates/lib-q-hqc) | alternative | 207 | 0.0.12 | 2026-11-06 | [github.com/Enkom-Tech/libQ](https://github.com/Enkom-Tech/libQ) |
+| [`hqckem-ref`](https://crates.io/crates/hqckem-ref) | alternative | 353 | 0.0.2 | 2026-09-02 | [github.com/kriskwiatkowski/hqckem-ref](https://github.com/kriskwiatkowski/hqckem-ref) |
+| [`hqcr`](https://crates.io/crates/hqcr) | alternative | 50 | 0.3.0 | 2026-06-23 | - |
+| [`lib-q-hqc`](https://crates.io/crates/lib-q-hqc) | alternative | 219 | 0.0.12 | 2026-11-06 | [github.com/Enkom-Tech/libQ](https://github.com/Enkom-Tech/libQ) |
 | [`lib-q-hqc-traits`](https://crates.io/crates/lib-q-hqc-traits) | alternative | 31 | 0.0.12 | 2026-11-06 | [github.com/Enkom-Tech/libQ](https://github.com/Enkom-Tech/libQ) |
-| [`oqs-native-hqc`](https://crates.io/crates/oqs-native-hqc) | alternative | 69 | 0.16.0 | 2026-11-10 | [github.com/DeveloperBeau/liboqs-rust](https://github.com/DeveloperBeau/liboqs-rust) |
-| [`pqcrypto-hqc`](https://crates.io/crates/pqcrypto-hqc) | alternative (overtakes the current crate) | 98,701 | 0.2.2 | 2025-08-05 | [github.com/rustpq/pqcrypto/](https://github.com/rustpq/pqcrypto/) |
+| [`oqs-native-hqc`](https://crates.io/crates/oqs-native-hqc) | alternative | 81 | 0.16.0 | 2026-11-10 | [github.com/DeveloperBeau/liboqs-rust](https://github.com/DeveloperBeau/liboqs-rust) |
+| [`pqcrypto-hqc`](https://crates.io/crates/pqcrypto-hqc) | alternative (overtakes the current crate) | 98,773 | 0.2.2 | 2025-08-05 | [github.com/rustpq/pqcrypto/](https://github.com/rustpq/pqcrypto/) |
 | [`pqcrypto-hqc-wasi`](https://crates.io/crates/pqcrypto-hqc-wasi) | alternative | 4 | - | ? | [github.com/john-sharratt/pqcrypto-wasi](https://github.com/john-sharratt/pqcrypto-wasi) |
-| [`tafrah-hqc`](https://crates.io/crates/tafrah-hqc) | alternative | 110 | 0.2.1 | 2026-07-06 | [github.com/perkamindo/tafrah](https://github.com/perkamindo/tafrah) |
+| [`tafrah-hqc`](https://crates.io/crates/tafrah-hqc) | alternative | 104 | 0.2.1 | 2026-07-06 | [github.com/perkamindo/tafrah](https://github.com/perkamindo/tafrah) |
 
 ### Classic McEliece
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`classic-mceliece-rust`](https://crates.io/crates/classic-mceliece-rust) | current (no release in 12 months) | 50,982 | 3.1.0 | 2025-02-21 | [github.com/Colfenor/classic-mceliece-rust](https://github.com/Colfenor/classic-mceliece-rust) |
+| [`classic-mceliece-rust`](https://crates.io/crates/classic-mceliece-rust) | current (no release in 12 months) | 53,315 | 3.1.0 | 2025-02-21 | [github.com/Colfenor/classic-mceliece-rust](https://github.com/Colfenor/classic-mceliece-rust) |
 
 ### FrodoKEM
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`frodo-kem`](https://crates.io/crates/frodo-kem) | alternative | 7,511 | 0.1.0 | 2026-04-28 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
+| [`frodo-kem`](https://crates.io/crates/frodo-kem) | alternative | 10,125 | 0.1.0 | 2026-04-28 | [github.com/RustCrypto/KEMs](https://github.com/RustCrypto/KEMs) |
 
 ### P-384
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`p384`](https://crates.io/crates/p384) | current | 54,135,828 | 0.14.0 | 2026-07-06 | [github.com/RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves) |
-| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 146,284,954 | 1.19.0 | 2026-10-28 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
+| [`p384`](https://crates.io/crates/p384) | current | 55,761,377 | 0.14.0 | 2026-07-06 | [github.com/RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves) |
+| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 150,490,493 | 1.20.0 | 2026-12-12 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
 
 ### AEAD (XChaCha20-Poly1305, AES-256-GCM)
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`chacha20poly1305`](https://crates.io/crates/chacha20poly1305) | current | 55,162,982 | 0.11.0 | 2026-06-28 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |
-| [`aes-gcm`](https://crates.io/crates/aes-gcm) | current | 96,053,630 | 0.11.1 | 2026-08-21 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |
-| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 146,284,954 | 1.19.0 | 2026-10-28 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
-| [`ring`](https://crates.io/crates/ring) | library | 279,781,358 | 0.17.14 | 2025-03-11 | [github.com/briansmith/ring](https://github.com/briansmith/ring) |
-| [`libcrux-chacha20poly1305`](https://crates.io/crates/libcrux-chacha20poly1305) | alternative | 2,221,786 | 0.0.12 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
+| [`chacha20poly1305`](https://crates.io/crates/chacha20poly1305) | current | 57,919,978 | 0.11.0 | 2026-06-28 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |
+| [`aes-gcm`](https://crates.io/crates/aes-gcm) | current | 99,711,891 | 0.11.1 | 2026-08-21 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |
+| [`aws-lc-rs`](https://crates.io/crates/aws-lc-rs) | library | 150,490,493 | 1.20.0 | 2026-12-12 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |
+| [`ring`](https://crates.io/crates/ring) | library | 288,299,985 | 0.17.14 | 2025-03-11 | [github.com/briansmith/ring](https://github.com/briansmith/ring) |
+| [`libcrux-chacha20poly1305`](https://crates.io/crates/libcrux-chacha20poly1305) | alternative | 2,244,870 | 0.0.12 | 2026-12-09 | [github.com/celabshq/libcrux](https://github.com/celabshq/libcrux) |
 
 ### Argon2
 
 | Crate | Role | Recent downloads | Newest | Last release | Repository |
 |---|---|---:|---|---|---|
-| [`argon2`](https://crates.io/crates/argon2) | current | 38,879,880 | 0.6.0 | 2026-08-27 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |
-| [`rust-argon2`](https://crates.io/crates/rust-argon2) | alternative | 4,285,851 | 3.0.0 | 2025-07-17 | [github.com/sru-systems/rust-argon2](https://github.com/sru-systems/rust-argon2) |
+| [`argon2`](https://crates.io/crates/argon2) | current | 40,264,653 | 0.6.0 | 2026-08-27 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |
+| [`rust-argon2`](https://crates.io/crates/rust-argon2) | alternative | 4,338,892 | 3.0.0 | 2025-07-17 | [github.com/sru-systems/rust-argon2](https://github.com/sru-systems/rust-argon2) |
 
-<!-- upstream-watch-state: {"alerts": ["overtake:HQC:pqcrypto-hqc", "stale:classic-mceliece-rust", "update:hqc-kem:0.1.0-rc.2", "update:libcrux-ml-kem:0.0.13", "update:ml-dsa:0.1.3"], "hqc": ["backbone-hqc", "hqc-kem", "hqc-rs", "hqckem-ref", "hqcr", "lib-q-hqc", "lib-q-hqc-traits", "oqs-native-hqc", "pqcrypto-hqc", "pqcrypto-hqc-wasi", "tafrah-hqc"]} -->
+<!-- upstream-watch-state: {"alerts": ["overtake:HQC:pqcrypto-hqc", "stale:classic-mceliece-rust", "update:libcrux-ml-kem:0.0.13", "update:ml-dsa:0.1.3"], "hqc": ["backbone-hqc", "hqc-kem", "hqc-rs", "hqckem-ref", "hqcr", "lib-q-hqc", "lib-q-hqc-traits", "oqs-native-hqc", "pqcrypto-hqc", "pqcrypto-hqc-wasi", "tafrah-hqc"]} -->
