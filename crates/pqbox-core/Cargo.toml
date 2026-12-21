@@ -42,7 +42,7 @@ x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"], o
 classic-mceliece-rust = { version = "=3.1.0", default-features = false, features = ["alloc", "zeroize", "mceliece8192128"], optional = true }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"], optional = true }
 # HQC-256, pinned to the draft implementation; experimental suite only.
-hqc-kem = { version = "=0.1.0-rc.2", default-features = false, features = ["kgen", "ecap", "dcap"], optional = true }
+hqc-kem = { version = "=0.1.0-rc.3", default-features = false, features = ["kgen", "ecap", "dcap"], optional = true }
 rand_core_06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
 
 # Each suite, and Argon2id, is a feature, so an application compiles only what it uses (README,
