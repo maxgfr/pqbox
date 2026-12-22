@@ -92,6 +92,10 @@ name = "wycheproof"
 required-features = ["suite-max", "suite-xwing"]
 
 [[test]]
+name = "acvp"
+required-features = ["suite-max", "suite-xwing"]
+
+[[test]]
 name = "negative"
 required-features = ["suite-max", "suite-xwing"]
 
