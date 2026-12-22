@@ -2,7 +2,7 @@
 
 pqbox took ML-KEM, ML-DSA and P-384 from RustCrypto (`ml-kem`, `ml-dsa`, `p384`). This page
 measures them against the two other serious Rust options, Cryspen's
-[libcrux](https://github.com/cryspen/libcrux) and AWS's
+[libcrux](https://github.com/celabshq/libcrux) and AWS's
 [aws-lc-rs](https://github.com/aws/aws-lc-rs) (AWS-LC behind a Rust API), and compares what is
 known about each one's assurance. Following its recommendation, ML-KEM-1024 (`pqbox-max`,
 `pqbox-paranoid`) moved to `libcrux-ml-kem` in pqbox 1.1.0; see
@@ -23,10 +23,10 @@ Machine: Apple M5 laptop (arm64, 16 GB), macOS 27.2.1, rustc 1.99.0, release pro
 operation draws its randomness from the operating system, as in real use. Signatures are over a
 1 KiB message with an empty context, hedged (randomized).
 
-Versions: `ml-kem` 0.3.3, `ml-dsa` 0.1.1, `p384` 0.14.0 (pqbox's pins when measured; the
-workspace has since moved to the `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 patch releases); `libcrux-ml-kem` 0.0.12,
+Versions when measured: `ml-kem` 0.3.3, `ml-dsa` 0.1.1, `p384` 0.14.0; `libcrux-ml-kem` 0.0.12,
 `libcrux-ml-dsa` 0.0.12; `aws-lc-rs` 1.19.0 with `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0, the default,
-non-FIPS build).
+non-FIPS build). The workspace has since moved to `ml-kem` 0.3.7, `ml-dsa` 0.1.3 and 0.0.13 of both
+libcrux crates.
 
 | Operation | RustCrypto | libcrux | aws-lc-rs |
 |---|---:|---:|---:|
@@ -80,17 +80,17 @@ Every link below was opened on 2026-12-03 and returned HTTP 200.
 
 **libcrux ML-KEM.** The proofs use [hax](https://github.com/cryspen/hax) to translate the Rust to
 F*. The README and the
-[verification status](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/verification_status.md)
+[verification status](https://github.com/celabshq/libcrux/blob/libcrux-ml-kem-v0.0.13/libcrux-ml-kem/proofs/verification_status.md)
 list, per module, "panic-free" (no panics, in-bounds accesses, no overflow) and "correct" (math
 and range properties, or agreement with the F* specification of FIPS 203).
 
 - Covered: the generic high-level code (`ind_cca`, `mlkem*`, `hash_functions`), and the portable
   and AVX2 arithmetic, NTT and serialization.
 - Not covered: `ind_cpa` (0 of 21 functions), `sampling` (0 of 5), and all NEON code. The
-  [Makefile](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/fstar/extraction/Makefile)
+  [Makefile](https://github.com/celabshq/libcrux/blob/libcrux-ml-kem-v0.0.13/libcrux-ml-kem/proofs/fstar/extraction/Makefile)
   admits them.
 - Constant time is **not** proved. The
-  [repository README](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/Readme.md)
+  [repository README](https://github.com/celabshq/libcrux/blob/libcrux-ml-kem-v0.0.13/Readme.md)
   says the executables are not verified to be side-channel resistant; secret independence is
   checked by a type discipline (`check-secret-independence`), which is opt-in.
 - No Lean proofs are in the repository for ML-KEM or ML-DSA.
@@ -98,7 +98,7 @@ and range properties, or agreement with the F* specification of FIPS 203).
 
 **libcrux ML-DSA.** Only the SIMD-layer arithmetic, NTT and encoding (portable and AVX2), plus a
 few core modules, are verified. Key generation, signing and verification are admitted
-([README](https://github.com/cryspen/libcrux/blob/libcrux-ml-dsa-v0.0.12/libcrux-ml-dsa/README.md)).
+([README](https://github.com/celabshq/libcrux/blob/libcrux-ml-dsa-v0.0.13/libcrux-ml-dsa/README.md)).
 Four RustSec advisories hit its unverified code in 2026, all fixed before 0.0.12:
 [2026-0076](https://rustsec.org/advisories/RUSTSEC-2026-0076.html),
 [2026-0077](https://rustsec.org/advisories/RUSTSEC-2026-0077.html),
@@ -129,8 +129,8 @@ option (`--cfg curve25519_dalek_backend="fiat"`). The repository's
 [`.cargo/config.toml`](../.cargo/config.toml) selects both, so CI, the CLI binaries, the wheels and
 the npm package use them; see [fiat-crypto backends](#fiat-crypto-backends). Only the field
 operations are proved, not the curve arithmetic, ECDSA or the glue around them. The
-[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.4/ml-kem/README.md),
-[`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.2/ml-dsa/README.md) and
+[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.7/ml-kem/README.md),
+[`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.3/ml-dsa/README.md) and
 [`p384`](https://github.com/RustCrypto/elliptic-curves/blob/p384/v0.14.0/p384/README.md) READMEs
 state they have never been independently audited. `ml-dsa` had a timing side channel,
 [RUSTSEC-2025-0144](https://rustsec.org/advisories/RUSTSEC-2025-0144.html), fixed in 0.1.0-rc.3,
@@ -158,7 +158,7 @@ build for that target.
 
 - RustCrypto does, as pqbox's own CI shows.
 - libcrux does: its CI has a
-  [wasm and no_std job](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/.github/workflows/wasm-and-no-std-checks.yml).
+  [wasm and no_std job](https://github.com/celabshq/libcrux/blob/libcrux-ml-kem-v0.0.13/.github/workflows/wasm-and-no-std-checks.yml).
 - aws-lc-rs does not: `wasm32-unknown-unknown` is not in its
   [platform support](https://aws.github.io/aws-lc-rs/platform_support.html), and the C build fails
   without a libc. Adopting it would mean two backends, one for native builds and one for the npm
@@ -182,7 +182,10 @@ build for that target.
 ## Migration: ML-KEM-1024 on libcrux
 
 Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/crates/libcrux-ml-kem)
-0.0.13, pinned with `=`, with default features off and only `mlkem1024` on.
+0.0.13, pinned with `=`, with default features off and only `mlkem1024` on. Between 0.0.12 and
+0.0.13 the libcrux repository moved from the `cryspen` GitHub organisation to
+[`celabshq`](https://github.com/celabshq) (Cryptography Engineering Labs). The crates kept their
+names, and GitHub redirects the old links.
 
 - **Portable code only.** pqbox calls `libcrux_ml_kem::mlkem1024::portable` directly, so it runs
   the verified portable code whatever features a build enables. This build also compiles for
@@ -202,8 +205,8 @@ Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/c
 - **Same bytes.** The stored ML-KEM secret is still the 64-byte FIPS 203 seed `d ‖ z`; pqbox expands
   it with `generate_key_pair(seed)` and keeps libcrux's expanded key in a wrapper that zeroizes it
   on drop (libcrux's own key types have done so too since 0.0.13, along with the intermediate
-  values of key generation, encapsulation and decapsulation). Encapsulation draws the 32-byte `m` from the caller's RNG
-  in one call, as `ml-kem` did. The frozen `tests/vectors/pqbox` KATs, the IETF LAMPS ML-KEM-1024
+  values of key generation, encapsulation and decapsulation). Encapsulation draws the 32-byte `m`
+  from the caller's RNG in one call, as `ml-kem` did. The frozen `tests/vectors/pqbox` KATs, the IETF LAMPS ML-KEM-1024
   example, the Wycheproof encapsulation vectors (through pqbox's own key parser, including the
   FIPS 203 modulus check) and the Wycheproof key generation and decapsulation vectors (run against
   libcrux directly as well) all pass unchanged: keys, ciphertexts and shared secrets are
