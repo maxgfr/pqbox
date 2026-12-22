@@ -234,11 +234,16 @@ The suite modules (`kem`, `seal`, `sign`, `suite`, `hazmat`) need `suite-max` or
 Turn the default off and list what the application uses:
 
 ```toml
-[dependencies]
 # Password-protected files: Argon2id + XChaCha20-Poly1305 + SHA-256, no post-quantum crate.
+[dependencies]
 pqbox = { version = "1.2", default-features = false, features = ["password"] }
+```
 
+or:
+
+```toml
 # Sealed boxes and signatures in pqbox-max, plus Argon2id, without the xwing suite.
+[dependencies]
 pqbox = { version = "1.2", default-features = false, features = ["suite-max", "password"] }
 ```
 
