@@ -72,10 +72,14 @@ const wrong: Record<string, unknown> = {
   "a Uint16Array": new Uint16Array(32).fill(256),
   "a Float64Array": new Float64Array(32).fill(0.5),
   "an array with a value above 255": [...new Uint8Array(31), 256],
+  "an array with a negative value": [...new Uint8Array(31), -1],
   "an array of strings": Array.from({ length: 32 }, () => "x"),
+  "an array of numeric strings": Array.from({ length: 32 }, () => "1"),
+  "an array of booleans": Array.from({ length: 32 }, () => true),
   "a sparse array": new Array(32),
   "a Uint8Array that went through JSON": JSON.parse(JSON.stringify(key)),
-  "an array-like object": { length: 32 },
+  "an array-like object without elements": { length: 32 },
+  "an array-like object of impossible length": { length: 2 ** 53, 0: 1 },
   "a number": 32,
 };
 
@@ -107,11 +111,46 @@ describe("byte inputs", () => {
   });
 
   it("refuses associated data passed in place of the options object", () => {
-    const aad = text("user-alice") as never;
-    expect(thrown(() => pqbox.encrypt(key, text("m"), aad))).toMatchObject({ code: "InvalidParams" });
-    expect(thrown(() => pqbox.decrypt(key, boxed, aad))).toMatchObject({ code: "InvalidParams" });
-    expect(thrown(() => pqbox.hkdfSha256(key, aad))).toMatchObject({ code: "InvalidParams" });
-    expect(thrown(() => pqbox.encrypt(key, text("m"), "user-alice" as never))).toMatchObject({ code: "InvalidParams" });
+    const aad = text("user-alice");
+    const shared = new SharedArrayBuffer(4);
+    const misplaced: Record<string, unknown> = {
+      "Uint8Array": aad,
+      "ArrayBuffer": aad.buffer,
+      "ArrayBuffer of another realm": runInNewContext("new ArrayBuffer(4)"),
+      "SharedArrayBuffer": shared,
+      "DataView": new DataView(aad.buffer),
+      "array": [...aad],
+      "array-like object": { length: 2, 0: 1, 1: 2 },
+      "proxy of a Uint8Array": new Proxy(aad, {}),
+      "Uint8Array that went through JSON": JSON.parse(JSON.stringify(aad)),
+      "Blob": new Blob([aad as BlobPart]),
+      "Map": new Map([["aad", aad]]),
+      "function": () => aad,
+      "string": "user-alice",
+      "number": 42,
+      "null": null,
+    };
+    for (const [kind, value] of Object.entries(misplaced)) {
+      const options = value as never;
+      expect(thrown(() => pqbox.encrypt(key, text("m"), options)), kind).toMatchObject({ code: "InvalidParams" });
+      expect(thrown(() => pqbox.decrypt(key, boxed, options)), kind).toMatchObject({ code: "InvalidParams" });
+      expect(thrown(() => pqbox.hkdfSha256(key, options)), kind).toMatchObject({ code: "InvalidParams" });
+    }
+  });
+
+  it("accepts every kind of options object", () => {
+    const aad = text("user-alice");
+    const withAad = pqbox.encrypt(key, text("m"), { aad });
+    class Options {
+      aad = aad;
+    }
+    const kinds: { aad: Uint8Array }[] = [
+      new Options(),
+      Object.assign(Object.create(null) as object, { aad }),
+      Object.freeze({ aad }),
+      runInNewContext("({ aad })", { aad }) as { aad: Uint8Array },
+    ];
+    for (const options of kinds) expect(pqbox.decrypt(key, withAad, options)).toEqual(text("m"));
   });
 
   it("does not repeat the value in the error", () => {
@@ -120,6 +159,9 @@ describe("byte inputs", () => {
   });
 
   it("still accepts every representation that kept its bytes", () => {
+    const argumentsOf = function (..._bytes: number[]) {
+      return arguments;
+    };
     const bytes = [0, 1, 127, 128, 255];
     const expected = pqbox.sha256(Uint8Array.from(bytes));
     const shared = new Uint8Array(new SharedArrayBuffer(5));
@@ -133,11 +175,24 @@ describe("byte inputs", () => {
       bytes,
       new (class Bytes extends Uint8Array {})(bytes),
       runInNewContext("Uint8Array.from([0, 1, 127, 128, 255])"),
+      Int16Array.from(bytes),
+      Uint16Array.from(bytes),
+      Int32Array.from(bytes),
+      Uint32Array.from(bytes),
+      Float32Array.from(bytes),
+      Float64Array.from(bytes),
+      { ...bytes, length: 5 },
+      argumentsOf(...bytes),
+      new Proxy(bytes, {}),
+      new Proxy(Uint8Array.from(bytes), { get: (target, name) => Reflect.get(target, name) }),
     ];
     for (const value of same) expect(pqbox.sha256(value as Uint8Array)).toEqual(expected);
     const frames = pqbox.createFrameSealer(Buffer.from(key), { context: Buffer.from(context) });
     const opener = pqbox.createFrameOpener(key, { context });
     expect(opener.open(Buffer.from(frames.seal(Buffer.from("m"))))).toEqual(text("m"));
+    const wide = pqbox.createFrameSealer(Uint16Array.from(key) as never, { context: [...context] as never });
+    const frame = wide.seal([...text("m")] as never);
+    expect(pqbox.createFrameOpener(key, { context }).open([...frame] as never)).toEqual(text("m"));
   });
 });
 

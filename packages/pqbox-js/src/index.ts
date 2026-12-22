@@ -106,17 +106,29 @@ const typedArrayTag = Object.getOwnPropertyDescriptor(
   Symbol.toStringTag,
 )?.get as (this: unknown) => string | undefined;
 
+const isByte = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255;
+
 /**
  * Checks that a value really holds bytes before it reaches WebAssembly. The generated glue copies
  * `value.length` elements of whatever it is given: a string would become zero bytes (an all-zero
  * key), an `ArrayBuffer` an empty input, a wider typed array its truncated elements.
+ *
+ * Any other array or array-like object (a wider typed array, `arguments`) is copied into a
+ * `Uint8Array` when every element is an integer from 0 to 255: nothing is lost there.
  */
 function bytes(value: Uint8Array, what: string): Uint8Array {
   const tag = typedArrayTag.call(value);
   if (tag === "Uint8Array" || tag === "Uint8ClampedArray" || tag === "Int8Array") return value;
-  if (Array.isArray(value)) {
-    const list = Array.from(value as unknown[]);
-    if (list.every((b) => Number.isInteger(b) && (b as number) >= 0 && (b as number) <= 255)) return value;
+  const length: unknown = typeof value === "object" && value !== null ? value.length : undefined;
+  if (Number.isInteger(length) && (length as number) >= 0) {
+    // Every element is checked before the copy is allocated: an object can claim any length.
+    let n = 0;
+    while (n < (length as number) && isByte(value[n])) n++;
+    if (n === length) {
+      const copy = new Uint8Array(n);
+      for (let i = 0; i < n; i++) copy[i] = value[i]!;
+      return copy;
+    }
   }
   throw new PqboxError("InvalidParams", `invalid parameter: ${what} must be a Uint8Array`);
 }
@@ -126,9 +138,13 @@ function optionalBytes(value: Uint8Array | null | undefined, what: string): Uint
   return value === undefined || value === null ? none : bytes(value, what);
 }
 
-/** Refuses bytes or a string passed in place of an options object: they would be ignored. */
+/**
+ * Refuses anything but an options object. Bytes in any form (an array, a view, an `ArrayBuffer`,
+ * an array-like object) or a string passed in its place would be ignored, and associated data
+ * silently dropped.
+ */
 function optionsObject<T extends object>(options: T): T {
-  if (typeof options !== "object" || options === null || Array.isArray(options) || ArrayBuffer.isView(options)) {
+  if (Object.prototype.toString.call(options) !== "[object Object]" || 0 in options) {
     throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
   }
   return options;
@@ -313,10 +329,10 @@ function frameCounter(value: bigint): Uint8Array<ArrayBuffer> {
 }
 
 function frameConfig(key: Uint8Array, options: FrameOptions) {
-  bytes(key, "key");
-  bytes(options.context, "context");
-  if (key.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
-  if (options.context.length < 1 || options.context.length > 1024)
+  const secret = new Uint8Array(bytes(key, "key"));
+  const binding = bytes(options.context, "context");
+  if (secret.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
+  if (binding.length < 1 || binding.length > 1024)
     throw new PqboxError("InvalidParams", "frame context must be 1..1024 bytes");
   if (options.reception !== undefined && options.reception !== "ordered" && options.reception !== "window128")
     throw new PqboxError("InvalidParams", "invalid frame reception mode");
@@ -324,9 +340,8 @@ function frameConfig(key: Uint8Array, options: FrameOptions) {
   if (limit < 1) throw new PqboxError("InvalidParams", "frame payload limit must be positive");
   const label = utf8.encode("pqbox/v1/frame");
   const length = new Uint8Array(4);
-  new DataView(length.buffer).setUint32(0, options.context.length);
-  const context = frameConcat(frameConcat(label, length), options.context);
-  const secret = new Uint8Array(key);
+  new DataView(length.buffer).setUint32(0, binding.length);
+  const context = frameConcat(frameConcat(label, length), binding);
   let closed = false;
   return {
     secret, limit, context,
@@ -343,10 +358,10 @@ export function createFrameSealer(key: Uint8Array, options: FrameOptions) {
   return {
     seal(payload: Uint8Array): Uint8Array<ArrayBuffer> {
       c.checkOpen();
-      bytes(payload, "payload");
-      if (payload.length > c.limit) throw new PqboxError("InvalidLength", "frame payload too large");
+      const plaintext = bytes(payload, "payload");
+      if (plaintext.length > c.limit) throw new PqboxError("InvalidLength", "frame payload too large");
       const sequence = frameCounter(next);
-      const sealed = encrypt(c.secret, payload, { aad: c.aad(sequence), algorithm: "xchacha20poly1305" });
+      const sealed = encrypt(c.secret, plaintext, { aad: c.aad(sequence), algorithm: "xchacha20poly1305" });
       next++;
       return frameConcat(sequence, sealed);
     },
@@ -363,9 +378,9 @@ export function createFrameOpener(key: Uint8Array, options: FrameOptions) {
   let highest = -1n;
   let seen = 0n;
   return {
-    open(frame: Uint8Array): Uint8Array {
+    open(data: Uint8Array): Uint8Array {
       c.checkOpen();
-      bytes(frame, "frame");
+      const frame = bytes(data, "frame");
       if (frame.length < FRAME_OVERHEAD || frame.length > c.limit + FRAME_OVERHEAD)
         throw new PqboxError("InvalidLength", "invalid frame size");
       const sequence = frame.subarray(0, 8);
