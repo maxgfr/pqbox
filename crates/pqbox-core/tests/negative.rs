@@ -418,7 +418,7 @@ fn recombined_signatures() {
         let raw = [&a.as_raw()[..ml_dsa], &b.as_raw()[ml_dsa..]].concat();
         let mixed = sign::Signature::from_raw(suite, &raw).unwrap();
         sk.public_key().verify(b"msg", &mixed).unwrap();
-        assert_eq!(mixed != a && mixed != b, suite == Suite::Paranoid, "{suite}");
+        assert_eq!(mixed != a && mixed != b, suite.name() == "pqbox-paranoid", "{suite}");
         assert_eq!(
             sk.public_key().verify(b"other", &mixed),
             Err(Error::BadSignature),
