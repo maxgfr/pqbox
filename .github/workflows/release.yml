@@ -27,7 +27,8 @@ name: Release
 # never in the workflow_run that releases: crates.io trusted publishing refuses OIDC tokens of
 # workflow_run jobs. That mode builds and tags nothing. It checks that the tag is on main and has a
 # published GitHub release, then runs the three publish jobs with that release's assets (wheels,
-# sdist and npm tarball, checked against its SHA256SUMS and their attestations) and, for crates.io, a checkout of the tag.
+# sdist and npm tarball, checked against its SHA256SUMS and their attestations, which v1.1.1 was the
+# first to have) and, for crates.io, a checkout of the tag.
 # Every publish job skips what the registry already has, so publishing a tag again is safe.
 on:
   workflow_run:
@@ -37,7 +38,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: Only publish this existing release (e.g. v1.0.0) to the registries, without building or tagging. Leave empty to release.
+        description: Only publish this existing release (e.g. v1.4.1; v1.1.1 or later) to the registries, without building or tagging. Leave empty to release.
         type: string
         required: false
         default: ''
