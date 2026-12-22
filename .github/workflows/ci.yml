@@ -233,12 +233,22 @@ jobs:
         # for; AddressSanitizer needs a dynamically linked libc, so the glibc target is explicit.
         env:
           FUZZ_TARGET: x86_64-unknown-linux-gnu
+          # The slowest target, roundtrip_sign, runs 127 to 620 inputs a minute in CI.
+          MIN_RUNS: 50
         run: |
           # Fuzz the versions pqbox ships: Dependabot updates the root lockfile only.
           cp ../../../Cargo.lock Cargo.lock
+          set -o pipefail # keep cargo's exit code through tee
           for t in $(cargo +nightly fuzz list); do
             cargo +nightly fuzz build -O --target "$FUZZ_TARGET" "$t"
-            cargo +nightly fuzz run -O --target "$FUZZ_TARGET" "$t" -- -max_total_time=60 -rss_limit_mb=4096 -max_len=65536
+            cargo +nightly fuzz run -O --target "$FUZZ_TARGET" "$t" -- \
+              -max_total_time=60 -rss_limit_mb=4096 -max_len=65536 -print_final_stats=1 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+            # A target stuck in its setup passes without fuzzing anything: refuse that.
+            runs=$(sed -n 's/^stat::number_of_executed_units: *//p' "$RUNNER_TEMP/fuzz.log")
+            if [ "${runs:-0}" -lt "$MIN_RUNS" ]; then
+              echo "::error::$t ran ${runs:-no} inputs in its minute, fewer than $MIN_RUNS"
+              exit 1
+            fi
           done
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

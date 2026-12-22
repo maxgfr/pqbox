@@ -8,7 +8,7 @@ mod common;
 use libfuzzer_sys::fuzz_target;
 use pqbox::Suite;
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(init: common::sign_key(Suite::Max), |data: &[u8]| {
     let Some((first, msg)) = data.split_first() else { return };
     let mut suite = common::suite(*first);
     if suite == Suite::Paranoid && first % 16 != 2 {
