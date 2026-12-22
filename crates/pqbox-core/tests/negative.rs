@@ -405,7 +405,7 @@ fn ecdsa_high_s_twin_is_rejected() {
     }
 }
 
-/// What README.md and THREAT_MODEL.md say about signature uniqueness: recombining the components of
+/// What `README.md` and `THREAT_MODEL.md` say about signature uniqueness: recombining the components of
 /// two signatures of one message gives nothing new when the classical half is deterministic, and a
 /// third valid signature with `pqbox-paranoid` (ML-DSA and SLH-DSA are both randomized).
 #[test]
