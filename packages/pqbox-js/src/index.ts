@@ -148,6 +148,7 @@ function bytes(value: Uint8Array, what: string): Uint8Array {
     if (i === copy.length) {
       const bigger = new Uint8Array(Math.min(n, 2 * i));
       bigger.set(copy);
+      copy.fill(0); // It may be a key: only the copy handed to the caller survives.
       copy = bigger;
     }
     copy[i] = byte as number;
@@ -162,11 +163,12 @@ function optionalBytes(value: Uint8Array | null | undefined, what: string): Uint
 
 /**
  * Whether bytes were passed where options belong, in any form: a view, an `ArrayBuffer`, an array
- * or an array-like object of bytes, or what JSON makes of a `Uint8Array` (`{"0":1,"1":2}`) or of a
- * Node.js `Buffer` (`{"type":"Buffer","data":[1,2]}`).
+ * (even empty), an array-like object of bytes, or what JSON makes of a `Uint8Array`
+ * (`{"0":1,"1":2}`) or of a Node.js `Buffer` (`{"type":"Buffer","data":[1,2]}`).
  */
 function holdsBytes(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return true;
   if (ArrayBuffer.isView(value) || /^\[object (Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value)))
     return true;
   const v = value as { 0?: unknown; type?: unknown };
@@ -179,12 +181,21 @@ function notBytes<T extends object>(options: T): T {
   return options;
 }
 
+/** Built-in objects that hold a value of their own: they are data, never options. */
+const VALUE_TAG = /^\[object (Blob|File|Map|Set|WeakMap|WeakSet|Promise)\]$/;
+
 /**
  * Refuses anything but an options object, where an ignored value changes the result: associated
- * data silently dropped, or a key of the default length.
+ * data silently dropped, or a key of the default length. A class or a module namespace that names
+ * itself with `Symbol.toStringTag` is an options object like any other.
  */
 function optionsObject<T extends object>(options: T): T {
-  if (Object.prototype.toString.call(options) !== "[object Object]" || 0 in options) {
+  const tag = Object.prototype.toString.call(options);
+  const plain =
+    typeof options === "object" &&
+    options !== null &&
+    (tag === "[object Object]" || (Symbol.toStringTag in options && !VALUE_TAG.test(tag)));
+  if (!plain || 0 in options) {
     throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
   }
   return notBytes(options);
@@ -604,6 +615,7 @@ export function passwordVerify(
   phc: string,
   options: PasswordVerifyOptions = {},
 ): boolean {
+  notBytes(options);
   const m = intOption(options.maxMCost, PASSWORD_LIMITS.maxMCost, U32_MAX, "Argon2 maxMCost out of range");
   const t = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
   const p = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");

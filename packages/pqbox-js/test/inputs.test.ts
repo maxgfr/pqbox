@@ -120,6 +120,7 @@ describe("byte inputs", () => {
       "SharedArrayBuffer": shared,
       "DataView": new DataView(aad.buffer),
       "array": [...aad],
+      "empty array": [],
       "array-like object": { length: 2, 0: 1, 1: 2 },
       "proxy of a Uint8Array": new Proxy(aad, {}),
       "Uint8Array that went through JSON": JSON.parse(JSON.stringify(aad)),
@@ -129,6 +130,9 @@ describe("byte inputs", () => {
       "Buffer as base64 JSON": { type: "Buffer", data: "base64:dXNlci1hbGljZQ==" },
       "Blob": new Blob([aad as BlobPart]),
       "Map": new Map([["aad", aad]]),
+      "Set": new Set([aad]),
+      "Promise": Promise.resolve({ aad }),
+      "Date": new Date(0),
       "function": () => aad,
       "string": "user-alice",
       "number": 42,
@@ -157,6 +161,7 @@ describe("byte inputs", () => {
       "Uint8Array of another realm": runInNewContext("Uint8Array.of(1, 2)"),
       "ArrayBuffer of another realm": runInNewContext("new ArrayBuffer(4)"),
       "array": [...aad],
+      "empty array": [],
       "array-like object": { length: 2, 0: 1, 1: 2 },
       "Uint8Array that went through JSON": JSON.parse(JSON.stringify(aad)),
       "Buffer.toJSON()": Buffer.from(aad).toJSON(),
@@ -169,6 +174,7 @@ describe("byte inputs", () => {
       seal: (o) => pqbox.seal(kem.publicKey, text("m"), o),
       open: (o) => pqbox.open(kem.secretKey, box, o),
       passwordHash: (o) => pqbox.passwordHash("pw", o),
+      passwordVerify: (o) => pqbox.passwordVerify("pw", phc, o),
     };
     for (const [kind, value] of Object.entries(misplaced))
       for (const [name, f] of Object.entries(calls))
@@ -181,8 +187,23 @@ describe("byte inputs", () => {
     class Options {
       aad = aad;
     }
+    class Tagged extends Options {
+      readonly [Symbol.toStringTag] = "Tagged";
+    }
+    class TaggedOnPrototype extends Options {
+      get [Symbol.toStringTag]() {
+        return "TaggedOnPrototype";
+      }
+    }
+    // What `import * as options` gives.
+    const namespace = Object.defineProperty(Object.assign(Object.create(null) as { aad: Uint8Array }, { aad }), Symbol.toStringTag, {
+      value: "Module",
+    });
     const kinds: { aad: Uint8Array }[] = [
       new Options(),
+      new Tagged(),
+      new TaggedOnPrototype(),
+      namespace,
       Object.assign(Object.create(null) as object, { aad }),
       Object.freeze({ aad }),
       runInNewContext("({ aad })", { aad }) as { aad: Uint8Array },
