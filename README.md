@@ -415,7 +415,7 @@ its deterministic expansion is pinned to the draft backend. The body layouts are
 - Official vectors only (see [`tests/vectors/README.md`](crates/pqbox-core/tests/vectors/README.md)):
   - X-Wing draft vectors;
   - IETF LAMPS ML-KEM/ML-DSA examples;
-  - NIST ACVP SLH-DSA-SHAKE-256s;
+  - NIST ACVP ML-KEM-768/1024, ML-DSA-65/87 and SLH-DSA-SHAKE-256s;
   - HQC-256 reference vector (draft backend, hashed large outputs);
   - Wycheproof for XChaCha20-Poly1305, AES-GCM, HKDF, HMAC, Ed25519, X25519, ECDH and ECDSA P-384, ML-KEM (key generation, decapsulation, and encapsulation through pqbox's own key parser) and ML-DSA (verification and signing);
   - the RFC vectors.
