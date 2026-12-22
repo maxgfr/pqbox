@@ -22,7 +22,7 @@ x-wing = { version = "=0.1.1", features = ["zeroize"], optional = true }
 # ML-KEM-1024 (pqbox-max, pqbox-paranoid): Cryspen's formally verified libcrux, portable code only
 # (no `simd128`/`simd256`), which also builds for wasm32-unknown-unknown. X-Wing keeps RustCrypto's
 # `ml-kem`, which the `x-wing` crate is built on. Optional (feature `suite-max`).
-libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem1024"], optional = true }
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem1024"], optional = true }
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize", "fast"], optional = true }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }

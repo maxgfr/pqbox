@@ -6,7 +6,7 @@ derivation, hashing and password hashing.
 
 pqbox implements no cryptographic primitive itself. Every algorithm comes from a pinned crate,
 mostly from [RustCrypto](https://github.com/RustCrypto), plus Cryspen's formally verified
-[libcrux](https://github.com/cryspen/libcrux) for ML-KEM-1024 and `classic-mceliece-rust` for
+[libcrux](https://github.com/celabshq/libcrux) for ML-KEM-1024 and `classic-mceliece-rust` for
 Classic McEliece. pqbox only adds the hybrid combiners, the composite signature framing and a versioned
 wire format.
 
@@ -138,13 +138,13 @@ To deduplicate or detect replays, use an identifier or a counter inside the sign
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
-| KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
+| KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.13 (portable build, SIMD code not compiled) |
+| KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.7 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.3 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
-| Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
+| Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.3 |
 | Signature | SLH-DSA-SHAKE-256s (FIPS 205), `paranoid` feature only, experimental | `slh-dsa` 0.2.0 |
 | Signature (classical half) | ECDSA P-384 with SHA-384, Ed25519 | `p384` 0.14.0, `ed25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Sealed box | suite KEM + HKDF-SHA-256 + XChaCha20-Poly1305 | |
@@ -487,7 +487,7 @@ ML-KEM-1024 to libcrux.
 
 | Crate | Purpose | Repository | crates.io | Implements |
 |---|---|---|---|---|
-| `libcrux-ml-kem` | ML-KEM-1024 (Max, Paranoid, HQC), portable build; formally verified with [hax](https://github.com/cryspen/hax) and F* ([verification status](https://github.com/cryspen/libcrux/blob/libcrux-ml-kem-v0.0.12/libcrux-ml-kem/proofs/verification_status.md)) | [cryspen/libcrux](https://github.com/cryspen/libcrux/tree/main/libcrux-ml-kem) | [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
+| `libcrux-ml-kem` | ML-KEM-1024 (Max, Paranoid, HQC), portable build; formally verified with [hax](https://github.com/cryspen/hax) and F* ([verification status](https://github.com/celabshq/libcrux/blob/libcrux-ml-kem-v0.0.13/libcrux-ml-kem/proofs/verification_status.md)) | [celabshq/libcrux](https://github.com/celabshq/libcrux/tree/main/libcrux-ml-kem) (formerly cryspen/libcrux) | [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
 | `ml-kem` | ML-KEM-768 (inside X-Wing) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | [ml-kem](https://crates.io/crates/ml-kem) | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) |
 | `x-wing` | X-Wing KEM (`xwing` suite) | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/x-wing) | [x-wing](https://crates.io/crates/x-wing) | [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) |
 | `hqc-kem` | Experimental HQC-256 | [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs/tree/master/hqc-kem) | [hqc-kem](https://crates.io/crates/hqc-kem) | HQC draft |
