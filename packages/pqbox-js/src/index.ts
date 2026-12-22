@@ -2,9 +2,10 @@
  * pqbox: a post-quantum crypto toolkit compiled from Rust to WebAssembly.
  *
  * Every function is synchronous: the WebAssembly module is embedded and instantiated when this
- * module is imported. Binary values are `Uint8Array`s; serialized keys, ciphertexts, signatures
- * and sealed boxes carry pqbox's versioned `PQB` header and are interchangeable with the Rust
- * crate, the Python package and the CLI.
+ * module is imported. Binary values are `Uint8Array`s; anything that does not hold bytes (a
+ * string, an `ArrayBuffer`) throws a `PqboxError` with code `InvalidParams`. Serialized keys,
+ * ciphertexts, signatures and sealed boxes carry pqbox's versioned `PQB` header and are
+ * interchangeable with the Rust crate, the Python package and the CLI.
  *
  * Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
  * `pqbox-max` objects only, unless other suites are listed in their `allowSuites` option; anything
@@ -96,13 +97,65 @@ function intOption(value: number | undefined, fallback: number, max: number, wha
 }
 
 const utf8 = new TextEncoder();
+const none = new Uint8Array();
+
+// The internal type of a typed array: unlike `instanceof`, it also recognizes the arrays of
+// another realm (an iframe, a Node.js `vm` context, jsdom), and it cannot be faked.
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag,
+)?.get as (this: unknown) => string | undefined;
+
+const isByte = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255;
+
+/**
+ * Checks that a value really holds bytes before it reaches WebAssembly. The generated glue copies
+ * `value.length` elements of whatever it is given: a string would become zero bytes (an all-zero
+ * key), an `ArrayBuffer` an empty input, a wider typed array its truncated elements.
+ *
+ * Any other array or array-like object (a wider typed array, `arguments`) is copied into a
+ * `Uint8Array` when every element is an integer from 0 to 255: nothing is lost there.
+ */
+function bytes(value: Uint8Array, what: string): Uint8Array {
+  const tag = typedArrayTag.call(value);
+  if (tag === "Uint8Array" || tag === "Uint8ClampedArray" || tag === "Int8Array") return value;
+  const length: unknown = typeof value === "object" && value !== null ? value.length : undefined;
+  if (Number.isInteger(length) && (length as number) >= 0) {
+    // Every element is checked before the copy is allocated: an object can claim any length.
+    let n = 0;
+    while (n < (length as number) && isByte(value[n])) n++;
+    if (n === length) {
+      const copy = new Uint8Array(n);
+      for (let i = 0; i < n; i++) copy[i] = value[i]!;
+      return copy;
+    }
+  }
+  throw new PqboxError("InvalidParams", `invalid parameter: ${what} must be a Uint8Array`);
+}
+
+/** An optional byte input: empty when it is not given. */
+function optionalBytes(value: Uint8Array | null | undefined, what: string): Uint8Array {
+  return value === undefined || value === null ? none : bytes(value, what);
+}
+
+/**
+ * Refuses anything but an options object. Bytes in any form (an array, a view, an `ArrayBuffer`,
+ * an array-like object) or a string passed in its place would be ignored, and associated data
+ * silently dropped.
+ */
+function optionsObject<T extends object>(options: T): T {
+  if (Object.prototype.toString.call(options) !== "[object Object]" || 0 in options) {
+    throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
+  }
+  return options;
+}
 
 /**
  * Runs `f` on the bytes of a password. A string is UTF-8 encoded into a temporary buffer that is
  * overwritten with zeros afterwards (a caller's `Uint8Array` is left alone).
  */
 function withPassword<T>(password: string | Uint8Array, f: (pw: Uint8Array) => T): T {
-  if (typeof password !== "string") return f(password);
+  if (typeof password !== "string") return f(bytes(password, "password"));
   const pw = utf8.encode(password);
   try {
     return f(pw);
@@ -153,13 +206,13 @@ export function kemKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
 /** Encapsulates a fresh 32-byte shared secret to a KEM public key. */
 export function kemEncapsulate(publicKey: Uint8Array, options: SuiteOptions = {}): Encapsulation {
   const allow = allowed(options);
-  return call(() => wasm.kemEncapsulate(publicKey, allow) as Encapsulation);
+  return call(() => wasm.kemEncapsulate(bytes(publicKey, "publicKey"), allow) as Encapsulation);
 }
 
 /** Recovers the shared secret from a KEM ciphertext. */
 export function kemDecapsulate(secretKey: Uint8Array, ciphertext: Uint8Array, options: SuiteOptions = {}): Uint8Array {
   const allow = allowed(options);
-  return call(() => wasm.kemDecapsulate(secretKey, ciphertext, allow));
+  return call(() => wasm.kemDecapsulate(bytes(secretKey, "secretKey"), bytes(ciphertext, "ciphertext"), allow));
 }
 
 /** Generates a composite signing key pair. */
@@ -170,7 +223,7 @@ export function signKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
 /** Signs a message with every component of the key's suite. */
 export function sign(secretKey: Uint8Array, message: Uint8Array, options: SuiteOptions = {}): Uint8Array {
   const allow = allowed(options);
-  return call(() => wasm.sign(secretKey, message, allow));
+  return call(() => wasm.sign(bytes(secretKey, "secretKey"), bytes(message, "message"), allow));
 }
 
 /**
@@ -185,24 +238,26 @@ export function verify(
   options: SuiteOptions = {},
 ): boolean {
   const allow = allowed(options);
-  return call(() => wasm.verify(publicKey, message, signature, allow));
+  return call(() =>
+    wasm.verify(bytes(publicKey, "publicKey"), bytes(message, "message"), bytes(signature, "signature"), allow),
+  );
 }
 
 /** Seals a message to a KEM public key (anonymous sender). */
 export function seal(publicKey: Uint8Array, plaintext: Uint8Array, options: SuiteOptions = {}): Uint8Array {
   const allow = allowed(options);
-  return call(() => wasm.seal(publicKey, plaintext, allow));
+  return call(() => wasm.seal(bytes(publicKey, "publicKey"), bytes(plaintext, "plaintext"), allow));
 }
 
 /** Opens a sealed box with the recipient's KEM secret key. */
 export function open(secretKey: Uint8Array, sealed: Uint8Array, options: SuiteOptions = {}): Uint8Array {
   const allow = allowed(options);
-  return call(() => wasm.open(secretKey, sealed, allow));
+  return call(() => wasm.open(bytes(secretKey, "secretKey"), bytes(sealed, "sealed"), allow));
 }
 
 /** A fresh random 32-byte AEAD key. */
 export function generateKey(): Uint8Array {
-  return wasm.generateKey();
+  return call(() => wasm.generateKey());
 }
 
 /** Options of {@link encrypt}. */
@@ -219,8 +274,14 @@ export interface EncryptOptions {
  * limit; prefer it for long-lived keys.
  */
 export function encrypt(key: Uint8Array, plaintext: Uint8Array, options: EncryptOptions = {}): Uint8Array {
+  const { aad, algorithm } = optionsObject(options);
   return call(() =>
-    wasm.encrypt(key, plaintext, options.aad ?? new Uint8Array(), options.algorithm ?? "xchacha20poly1305"),
+    wasm.encrypt(
+      bytes(key, "key"),
+      bytes(plaintext, "plaintext"),
+      optionalBytes(aad, "aad"),
+      algorithm ?? "xchacha20poly1305",
+    ),
   );
 }
 
@@ -231,7 +292,8 @@ export interface DecryptOptions {
 
 /** Decrypts the output of {@link encrypt}; the algorithm is read from the header. */
 export function decrypt(key: Uint8Array, data: Uint8Array, options: DecryptOptions = {}): Uint8Array {
-  return call(() => wasm.decrypt(key, data, options.aad ?? new Uint8Array()));
+  const { aad } = optionsObject(options);
+  return call(() => wasm.decrypt(bytes(key, "key"), bytes(data, "data"), optionalBytes(aad, "aad")));
 }
 
 /**
@@ -269,8 +331,10 @@ function frameCounter(value: bigint): Uint8Array<ArrayBuffer> {
 }
 
 function frameConfig(key: Uint8Array, options: FrameOptions) {
-  if (key.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
-  if (options.context.length < 1 || options.context.length > 1024)
+  const secret = new Uint8Array(bytes(key, "key"));
+  const binding = bytes(options.context, "context");
+  if (secret.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
+  if (binding.length < 1 || binding.length > 1024)
     throw new PqboxError("InvalidParams", "frame context must be 1..1024 bytes");
   if (options.reception !== undefined && options.reception !== "ordered" && options.reception !== "window128")
     throw new PqboxError("InvalidParams", "invalid frame reception mode");
@@ -278,9 +342,8 @@ function frameConfig(key: Uint8Array, options: FrameOptions) {
   if (limit < 1) throw new PqboxError("InvalidParams", "frame payload limit must be positive");
   const label = utf8.encode("pqbox/v1/frame");
   const length = new Uint8Array(4);
-  new DataView(length.buffer).setUint32(0, options.context.length);
-  const context = frameConcat(frameConcat(label, length), options.context);
-  const secret = new Uint8Array(key);
+  new DataView(length.buffer).setUint32(0, binding.length);
+  const context = frameConcat(frameConcat(label, length), binding);
   let closed = false;
   return {
     secret, limit, context,
@@ -297,9 +360,10 @@ export function createFrameSealer(key: Uint8Array, options: FrameOptions) {
   return {
     seal(payload: Uint8Array): Uint8Array<ArrayBuffer> {
       c.checkOpen();
-      if (payload.length > c.limit) throw new PqboxError("InvalidLength", "frame payload too large");
+      const plaintext = bytes(payload, "payload");
+      if (plaintext.length > c.limit) throw new PqboxError("InvalidLength", "frame payload too large");
       const sequence = frameCounter(next);
-      const sealed = encrypt(c.secret, payload, { aad: c.aad(sequence), algorithm: "xchacha20poly1305" });
+      const sealed = encrypt(c.secret, plaintext, { aad: c.aad(sequence), algorithm: "xchacha20poly1305" });
       next++;
       return frameConcat(sequence, sealed);
     },
@@ -316,8 +380,9 @@ export function createFrameOpener(key: Uint8Array, options: FrameOptions) {
   let highest = -1n;
   let seen = 0n;
   return {
-    open(frame: Uint8Array): Uint8Array {
+    open(data: Uint8Array): Uint8Array {
       c.checkOpen();
+      const frame = bytes(data, "frame");
       if (frame.length < FRAME_OVERHEAD || frame.length > c.limit + FRAME_OVERHEAD)
         throw new PqboxError("InvalidLength", "invalid frame size");
       const sequence = frame.subarray(0, 8);
@@ -356,38 +421,41 @@ export interface HkdfOptions {
 
 /** HKDF-SHA-256 (RFC 5869). */
 export function hkdfSha256(ikm: Uint8Array, options: HkdfOptions = {}): Uint8Array {
+  const { salt, info } = optionsObject(options);
   const length = intOption(options.length, 32, HKDF_MAX_LENGTH, "HKDF output too long");
-  return call(() => wasm.hkdfSha256(ikm, options.salt ?? new Uint8Array(), options.info ?? new Uint8Array(), length));
+  return call(() =>
+    wasm.hkdfSha256(bytes(ikm, "ikm"), optionalBytes(salt, "salt"), optionalBytes(info, "info"), length),
+  );
 }
 
 /** HMAC-SHA-256. */
 export function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
-  return call(() => wasm.hmacSha256(key, message));
+  return call(() => wasm.hmacSha256(bytes(key, "key"), bytes(message, "message")));
 }
 
 /** Checks an HMAC-SHA-256 tag in constant time. */
 export function hmacSha256Verify(key: Uint8Array, message: Uint8Array, tag: Uint8Array): boolean {
-  return wasm.hmacSha256Verify(key, message, tag);
+  return call(() => wasm.hmacSha256Verify(bytes(key, "key"), bytes(message, "message"), bytes(tag, "tag")));
 }
 
 /** SHA-256. */
 export function sha256(data: Uint8Array): Uint8Array {
-  return wasm.sha256(data);
+  return call(() => wasm.sha256(bytes(data, "data")));
 }
 
 /** SHA3-256. */
 export function sha3_256(data: Uint8Array): Uint8Array {
-  return wasm.sha3_256(data);
+  return call(() => wasm.sha3_256(bytes(data, "data")));
 }
 
 /** BLAKE3 (32-byte output). */
 export function blake3(data: Uint8Array): Uint8Array {
-  return wasm.blake3(data);
+  return call(() => wasm.blake3(bytes(data, "data")));
 }
 
 /** Hashes with a named algorithm (SHA-256 by default). */
 export function hash(data: Uint8Array, algorithm: HashAlgorithm = "sha256"): Uint8Array {
-  return call(() => wasm.hash(data, algorithm));
+  return call(() => wasm.hash(bytes(data, "data"), algorithm));
 }
 
 /**
@@ -468,7 +536,7 @@ export function passwordDeriveKey(
   const maxT = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
   const maxP = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");
   return call(() =>
-    withPassword(password, (pw) => wasm.passwordDeriveKey(pw, salt, length, m, t, p, maxM, maxT, maxP)),
+    withPassword(password, (pw) => wasm.passwordDeriveKey(pw, bytes(salt, "salt"), length, m, t, p, maxM, maxT, maxP)),
   );
 }
 
