@@ -24,6 +24,9 @@ REFUSED_CRATES = {
     ("ecdsa", "0.17.0"): "RUSTSEC-2026-0662, P-521 only; update to 0.17.1 or later",
 }
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+# "npm:<package>@<version>": what an alias, such as "legacy": "npm:pqbox@1.0.0", resolves to.
+NPM_ALIAS = re.compile(r"^npm:(@[^/@]+/[^@]+|[^@]+)(?:@(.*))?$")
+NPM_LOCKS = {"package-lock.json", "npm-shrinkwrap.json"}
 
 
 def version(value: str) -> tuple[int, int, int] | None:
@@ -49,17 +52,24 @@ def add_version(results: dict[str, set[tuple[int, int, int]]], name: str, value:
     results[name].add(found)
 
 
+def add_npm_version(results: dict[str, set[tuple[int, int, int]]], name: str, value: object) -> None:
+    alias = NPM_ALIAS.match(value) if isinstance(value, str) else None
+    if alias:  # the package installed under the alias, not the alias
+        name, value = alias[1], alias[2]
+    add_version(results, name, value)
+
+
 def npm_versions(data: dict, results: dict[str, set[tuple[int, int, int]]]) -> None:
     if "packages" in data:  # npm lockfile v2/v3
         for key, entry in data["packages"].items():
             if not key or entry.get("link"):
                 continue
             name = entry.get("name") or key.rsplit("node_modules/", 1)[-1]
-            add_version(results, name, entry.get("version"))
+            add_npm_version(results, name, entry.get("version"))
     elif "dependencies" in data:  # npm lockfile v1 has nested resolved records
         def visit(dependencies: dict) -> None:
             for name, entry in dependencies.items():
-                add_version(results, name, entry.get("version"))
+                add_npm_version(results, name, entry.get("version"))
                 visit(entry.get("dependencies", {}))
         visit(data["dependencies"])
     elif data.get("lockfileVersion") not in {1, 2, 3}:
@@ -135,7 +145,7 @@ def yarn_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> N
             for descriptor in header.split(","):
                 descriptor = descriptor.strip().strip('"\'')
                 for name in results:
-                    if descriptor.startswith(name + "@") or ("@npm:" + name + "@") in descriptor:
+                    if descriptor.startswith(name + "@") or f"@npm:{name}@" in descriptor + "@":
                         descriptors.add(name)
             continue
         if line.startswith("  ") and not line.startswith("   "):
@@ -147,7 +157,7 @@ def yarn_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> N
 
 def lock_versions(path: Path, producer: bool = False) -> dict[str, set[tuple[int, int, int]]]:
     results = {name: set() for name in MINIMUM}
-    if path.name == "package-lock.json":
+    if path.name in NPM_LOCKS:
         npm_versions(json.loads(path.read_text()), results)
     elif path.name in {"Cargo.lock", "uv.lock", "poetry.lock"}:
         for package in tomllib.loads(path.read_text()).get("package", []):
@@ -185,8 +195,8 @@ def run(root: Path, requirements: set[str], producer: bool = False) -> list[str]
                 or json.loads(manifest.read_text()).get("name") != "llm-connect"):
             return ["llm-connect producer must contain the tracked source package"]
     for path in tracked:
-        if path.name not in {
-            "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        if path.name not in NPM_LOCKS | {
+            "pnpm-lock.yaml", "yarn.lock", "bun.lock",
             "Cargo.lock", "uv.lock", "poetry.lock",
         }:
             continue
