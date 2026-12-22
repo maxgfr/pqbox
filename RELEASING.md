@@ -161,14 +161,14 @@ job checks), and the workflow passes `--provenance`.
 
 ### 5. Finish the first release
 
-Run the publish jobs for the tag (see [Publish an existing release](#publish-an-existing-release)):
+Run the publish jobs for the latest release (see
+[Publish an existing release](#publish-an-existing-release)):
 
 ```sh
-gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.0.0
+gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.4.1
 ```
 
-The crates.io and npm jobs find the version already there and skip it; the PyPI job uploads the
-wheels and the sdist (skipping any already there).
+Each job publishes that version to its registry, or skips it if it is already there.
 
 ### 6. Clean up
 
@@ -184,16 +184,20 @@ passed on it: look first.
 ## Publish an existing release
 
 To publish, or publish again, a version that is already tagged and released on GitHub (after a
-registry outage, or for the first release), run Release on `main` with `publish_tag`:
+registry outage, or to finish the one-time setup), run Release on `main` with `publish_tag`:
 
 ```sh
-gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.0.0
+gh workflow run release.yml -R maxgfr/pqbox -f publish_tag=v1.4.1
 ```
+
+This works from v1.1.1 on. The files of v1.0.0 and v1.1.0 have no build provenance attestation, so
+the run refuses them.
 
 This is also the run every release starts once it is tagged. It builds and tags nothing. It
 checks that the tag is on `main` and has a published GitHub release, then runs the three publish
 jobs: crates.io from a checkout of the tag, PyPI (`pypa/gh-action-pypi-publish`) and npm from the
-release's wheels, sdist and npm tarball, checked against its `SHA256SUMS`. Each job skips a
+release's wheels, sdist and npm tarball, checked against its `SHA256SUMS` and their attestations
+(built by `release.yml` on `main`). Each job skips a
 version the registry already has, so publishing a tag again is safe.
 
 ## Dependency updates
