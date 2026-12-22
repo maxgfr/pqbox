@@ -19,8 +19,8 @@ p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ec
 getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 # The alternatives.
-libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
-libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem768", "mlkem1024"] }
+libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa65", "mldsa87"] }
 aws-lc-rs = "=1.20.0"
 
 # libcrux's vectorized code: NEON on aarch64, AVX2 on x86_64 (picked at run time when the CPU has it).
