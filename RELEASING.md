@@ -222,6 +222,6 @@ changes version numbers of a commit that passed CI), and fast-forwards `main` to
 
 A merge made with `GITHUB_TOKEN` starts no workflow, so by default
 [`dependabot-post-merge.yml`](.github/workflows/dependabot-post-merge.yml) waits for the merge and
-starts CI on `main` itself; Release follows that CI run as usual. To have the merge push trigger
+starts CI on `main` itself, and the last job of that run starts Release. To have the merge push trigger
 CI directly instead, store a GitHub App or fine-grained token (contents and pull requests: write)
 as the Dependabot secret `DEPENDABOT_AUTOMERGE_TOKEN`.
