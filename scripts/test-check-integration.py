@@ -116,6 +116,29 @@ class LockFileTests(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("pqbox 1.1.0 is outside the approved range", errors[0])
 
+    def test_refused_crates(self):
+        cases = [
+            ("Cargo.lock", "0.17.0", 1),
+            ("Cargo.lock", "0.17.0-rc.23", 1),
+            ("Cargo.lock", "0.17.1", 0),
+            ("Cargo.lock", "0.16.9", 0),
+            # python-ecdsa is another project, with its own 0.17.0.
+            ("uv.lock", "0.17.0", 0),
+        ]
+        for filename, version, count in cases:
+            with self.subTest(filename=filename, version=version), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                subprocess.run(["git", "init", "-q", tmp], check=True)
+                (repo / filename).write_text(
+                    '[[package]]\nname = "pqbox"\nversion = "1.4.1"\n'
+                    f'[[package]]\nname = "ecdsa"\nversion = "{version}"\n'
+                )
+                subprocess.run(["git", "-C", tmp, "add", filename], check=True)
+                errors = integration.run(repo, {"pqbox"})
+                self.assertEqual(len(errors), count, errors)
+                if count:
+                    self.assertIn(f"{filename}: ecdsa {version} is refused", errors[0])
+
 
 if __name__ == "__main__":
     unittest.main()

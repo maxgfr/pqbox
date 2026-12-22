@@ -187,7 +187,7 @@ usable (the format does not change), and the paranoid KEM still holds as long as
 P-384 holds. The experimental HQC suite has its own id, leaving Paranoid unchanged.
 
 **Experimental HQC (`0x04`).** The `suite-hqc` feature adds HQC-256 to the Max KEM, using
-RustCrypto's pinned `hqc-kem` 0.1.0-rc.0 draft implementation. It aims to retain confidentiality
+RustCrypto's pinned `hqc-kem` 0.1.0-rc.3 draft implementation. It aims to retain confidentiality
 if the lattice and classical components no longer hold, assuming HQC and the combiner remain
 secure. This is not a claim that HQC is standardized, independently audited, or a production
 replacement for Max. The combiner binds the three shared secrets and hashes of the full raw
@@ -217,10 +217,9 @@ For everything else, use `pqbox-max`.
     evaluated;
   - the message representative binds the suite label, the domain `pqbox/v1/sig` and the signer's
     public key fingerprint.
-  - they are strongly unforgeable (non-malleable): Ed25519 is verified strictly and ECDSA
-    signatures must be low-`s`, so a valid signature cannot be turned into another valid
-    signature of the same message (which matters to anyone who uses signatures as identifiers,
-    for example to deduplicate or to detect replays).
+  - Ed25519 is verified strictly and ECDSA signatures must be low-`s`, so a valid signature cannot
+    be rewritten into its malleable twin. This is not strong unforgeability in general: see
+    [What is not protected](#what-is-not-protected).
 - **Sealed boxes:**
   - each box uses a fresh KEM encapsulation and a random XChaCha20-Poly1305 nonce;
   - the HKDF info binds the header (suite), the KEM ciphertext and the recipient key fingerprint;
@@ -244,12 +243,12 @@ For everything else, use `pqbox-max`.
 - **Secrets in Rust memory:**
   - every secret key type implements `ZeroizeOnDrop`, and its component keys zeroize themselves;
   - serialized secret keys, shared secrets, HKDF output and decrypted plaintexts (`open`,
-    `aead::decrypt`) are returned in `Zeroizing` buffers, and every temporary copy of secret
-    bytes inside the core is zeroizing too;
+    `aead::decrypt`) are returned in `Zeroizing` buffers, and so are the temporary copies of
+    secret bytes that the core allocates or names;
   - the Python bindings wipe the copies of secret keys, passwords and plaintexts they make to
     release the GIL; the WebAssembly bindings take secret inputs as owned buffers that are wiped
-    before they are freed, and hand secret outputs to JavaScript straight from zeroizing buffers,
-    so no plain copy stays in linear memory; the CLI reads inputs and secret keys into zeroizing
+    before they are freed, and hand secret outputs to JavaScript straight from zeroizing buffers;
+    the CLI reads inputs and secret keys into zeroizing
     buffers that it wipes when it grows them;
   - `Debug` output of secret types is redacted (tested);
   - secret comparisons use `subtle`.
@@ -269,10 +268,16 @@ For everything else, use `pqbox-max`.
   limit the damage for KEMs and signatures, because one broken component is not enough, but they
   do not fix a broken implementation of the combiner or the framing.
 - **Custom combiners.** The Max, Paranoid and HQC KEM combiners are modeled on X-Wing
-  but are not standardized and have no published security proof. X-Wing's proof relies on
+  but are not standardized, and none has a security proof of its own. X-Wing's proof relies on
   properties of ML-KEM and X25519 that do not carry over verbatim to P-384 or Classic McEliece.
   That is why the paranoid combiner also hashes both post-quantum ciphertexts. Only the `xwing`
-  suite uses an IETF-specified combiner.
+  suite uses an IETF-specified combiner. The Max combiner hashes the same values in the same order
+  as the C2PRI combiner of `MLKEM1024-P384` in the CFRG drafts
+  ([draft-irtf-cfrg-hybrid-kems-12](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-hybrid-kems-12),
+  sections 5.5 and 6, and
+  [draft-irtf-cfrg-concrete-hybrid-kems-04](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems-04),
+  section 4.3), with SHA3-256 and a label of its own, so the analysis given there covers the same
+  construction. The label and the key derivation differ, so the two do not interoperate.
 - **Composite signature deviations.** Signatures follow the IETF composite ML-DSA draft's message
   representative, but deviate from it:
   - pqbox's own encodings, and a fixed-length ECDSA `r‖s` instead of DER;
@@ -280,6 +285,17 @@ For everything else, use `pqbox-max`.
   - distinct pqbox-only labels for Paranoid and HQC.
 
   They do not interoperate with X.509 composite implementations.
+- **Signature uniqueness.** A second valid signature of a message that was already signed is not
+  ruled out ([RFC 10073, section 9.2.2](https://www.rfc-editor.org/rfc/rfc10073.html#section-9.2.2)):
+  whoever breaks one component can replace it alone (a quantum computer, the classical one), and
+  two `pqbox-paranoid` signatures of one message can be recombined into a third, since ML-DSA and
+  SLH-DSA are both randomized. Never use a signature as an identifier to deduplicate or to detect
+  replays: put an identifier or a counter in the signed message.
+- **Key commitment.** XChaCha20-Poly1305 and AES-256-GCM are not key-committing: someone who knows
+  two keys can make one ciphertext that both open, to different plaintexts. A successful `decrypt`
+  proves that the author knew the key, not that no other key opens the same bytes. Do not answer
+  "did it decrypt?" to strangers who submit ciphertexts for a password-derived key: they can test
+  several passwords per attempt.
 - **No sender authentication in sealed boxes.** Anyone with the recipient's public key can seal.
 - **Side channels.**
   - pqbox relies on the constant-time claims of the underlying crates, which have not been
@@ -290,10 +306,17 @@ For everything else, use `pqbox-max`.
     injection (clock or voltage glitches, overclocking, lasers): an attacker with physical access
     to the device can recover keys this way (see
     [Implementation attacks on ML-KEM and ML-DSA](#implementation-attacks-on-ml-kem-and-ml-dsa-2026)).
+- **Copies in stack memory.** Zeroizing buffers are wiped, but the compiler and the underlying
+  crates also move secrets through the stack and registers, where nothing wipes them: after a call,
+  a memory dump can still show shared secrets, derived keys or a signing seed. Argon2's working
+  memory is freed without being wiped too.
 - **JavaScript and WebAssembly.**
   - Secrets cross into JavaScript as `Uint8Array`s, and JavaScript memory cannot be reliably
     wiped: the garbage collector may copy buffers and keep them until reclaimed.
-  - The WebAssembly linear memory is not zeroized when it is released.
+  - The WebAssembly linear memory is not zeroized when it is released, and it never shrinks: the
+    stack copies above stay there until later calls overwrite them, and a page keeps the memory of
+    its most expensive Argon2id call (up to 256 MiB) until it is closed. Run Argon2id in a worker
+    that is terminated afterwards to give both back.
   - Constant-time behavior is **not** guaranteed under a JavaScript JIT or WebAssembly engine,
     which may compile code into branches or table lookups the Rust source does not have.
 - **Python.** `bytes` objects are immutable and cannot be wiped; secret keys and plaintexts

@@ -11,7 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.13"
 pqbox = { path = "..", features = ["paranoid", "suite-hqc"] }
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 
 [workspace]
@@ -65,6 +65,13 @@ bench = false
 [[bin]]
 name = "roundtrip_sign"
 path = "fuzz_targets/roundtrip_sign.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "password_hash"
+path = "fuzz_targets/password_hash.rs"
 test = false
 doc = false
 bench = false

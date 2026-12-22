@@ -71,7 +71,10 @@ stream. They apply the existing XChaCha20-Poly1305 AEAD with a random nonce,
 a length-delimited session/domain context and an authenticated 64-bit counter.
 For reliable ordered channels use `reception: "ordered"`; for encoded media
 that can lose or reorder frames use `reception: "window128"`. The receiver
-advances only after authentication and rejects repeated frames. No fallback
+advances only after authentication and rejects repeated frames. The end of a
+stream is not authenticated: whoever controls the transport can drop the last
+frames unnoticed, so send an explicit final message as a payload when
+completeness matters. No fallback
 to an unprotected frame or different AEAD algorithm is supported.
 
 Derive separate keys from a high-entropy secret for each direction, distinct
@@ -103,6 +106,9 @@ It reads resolved package versions (not dependency selectors) from npm, Cargo,
 uv, Poetry, pnpm, Yarn and Bun text lockfiles. Unrecognized versions of the
 required libraries and unreadable lockfiles fail the gate; it does not verify
 the provenance or integrity of the resolved packages.
+In a `Cargo.lock` it also refuses `ecdsa` 0.17.0 and 0.17.0-rc.23
+(RUSTSEC-2026-0662). That defect concerns P-521 only, so PQBox signatures made
+with these versions stay valid and no PQBox key needs to be rotated.
 
 For GitHub Actions, callers can pin the reusable
 `.github/workflows/consumer-policy.yml` workflow to a reviewed commit of
