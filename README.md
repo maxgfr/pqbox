@@ -128,7 +128,7 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 
 | Purpose | Algorithm | Crate |
 |---|---|---|
-| KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
+| KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.13 (portable build, SIMD code not compiled) |
 | KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.0 |

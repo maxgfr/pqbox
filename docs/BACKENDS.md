@@ -182,7 +182,7 @@ build for that target.
 ## Migration: ML-KEM-1024 on libcrux
 
 Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/crates/libcrux-ml-kem)
-0.0.12, pinned with `=`, with default features off and only `mlkem1024` on.
+0.0.13, pinned with `=`, with default features off and only `mlkem1024` on.
 
 - **Portable code only.** pqbox calls `libcrux_ml_kem::mlkem1024::portable` directly, so it runs
   the verified portable code whatever features a build enables. This build also compiles for
@@ -201,7 +201,8 @@ Since pqbox 1.1.0, ML-KEM-1024 comes from [`libcrux-ml-kem`](https://crates.io/c
   pluggable backend, so the ML-KEM-768 inside the `xwing` suite is unchanged.
 - **Same bytes.** The stored ML-KEM secret is still the 64-byte FIPS 203 seed `d ‖ z`; pqbox expands
   it with `generate_key_pair(seed)` and keeps libcrux's expanded key in a wrapper that zeroizes it
-  on drop (libcrux's key types do not). Encapsulation draws the 32-byte `m` from the caller's RNG
+  on drop (libcrux's own key types have done so too since 0.0.13, along with the intermediate
+  values of key generation, encapsulation and decapsulation). Encapsulation draws the 32-byte `m` from the caller's RNG
   in one call, as `ml-kem` did. The frozen `tests/vectors/pqbox` KATs, the IETF LAMPS ML-KEM-1024
   example, the Wycheproof encapsulation vectors (through pqbox's own key parser, including the
   FIPS 203 modulus check) and the Wycheproof key generation and decapsulation vectors (run against

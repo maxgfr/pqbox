@@ -189,7 +189,7 @@ impl core::fmt::Debug for SharedSecret {
 type MlEk = MlKem1024PublicKey;
 
 /// An ML-KEM-1024 decapsulation key (the expanded FIPS 203 `dk`, as libcrux keeps it), zeroized
-/// on drop: libcrux's key types do not zeroize themselves.
+/// on drop. libcrux's own key types do it too since 0.0.13; this does not depend on it.
 #[cfg(feature = "suite-max")]
 struct MlDk(MlKem1024PrivateKey);
 
@@ -1122,7 +1122,7 @@ mod tests {
         assert_zod::<classic_mceliece_rust::SecretKey<'static>>();
     }
 
-    /// libcrux's decapsulation key does not zeroize itself; the `MlDk` wrapper wipes every byte.
+    /// The `MlDk` wrapper wipes every byte of libcrux's decapsulation key.
     #[cfg(feature = "suite-max")]
     #[test]
     fn mlkem_decapsulation_key_zeroizes() {
