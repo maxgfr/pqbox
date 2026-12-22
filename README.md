@@ -234,11 +234,16 @@ The suite modules (`kem`, `seal`, `sign`, `suite`, `hazmat`) need `suite-max` or
 Turn the default off and list what the application uses:
 
 ```toml
-[dependencies]
 # Password-protected files: Argon2id + XChaCha20-Poly1305 + SHA-256, no post-quantum crate.
+[dependencies]
 pqbox = { version = "1.2", default-features = false, features = ["password"] }
+```
 
+or:
+
+```toml
 # Sealed boxes and signatures in pqbox-max, plus Argon2id, without the xwing suite.
+[dependencies]
 pqbox = { version = "1.2", default-features = false, features = ["suite-max", "password"] }
 ```
 
@@ -358,7 +363,8 @@ const key = passwordDeriveKey("correct horse battery staple", salt); // 32 bytes
 
 Errors are thrown as `PqboxError` (in Python, raised as `pqbox.PqboxError`, a `ValueError`). They
 carry a stable `code` such as `Decrypt`, `BadSignature`, `SuiteMismatch`, `SuiteNotAllowed` or
-`UnsupportedVersion`.
+`UnsupportedVersion`. Associated data goes in the options, `encrypt(key, data, { aad })`: bytes
+passed in place of an options object throw `InvalidParams` instead of being ignored.
 
 ### CLI
 
@@ -390,10 +396,16 @@ into the binary (the `xwing` and `pqbox-max` entries of
 Keys, boxes and signatures are base64 text by default, or raw bytes with `--raw`. Both forms are
 accepted as input.
 
-Secret keys and decrypted plaintext written to a file get mode 0600 on Unix. Every file is written
-atomically (a temporary file in the same directory, flushed, then renamed into place), so
-`keygen --force` or `open -o` over an existing world-readable file never leaves the secret readable
-by others.
+Secret keys and decrypted plaintext written to a file get mode 0600 on Unix, whatever the umask.
+Every file is written atomically (a temporary file in the same directory, flushed, then renamed into
+place), so `keygen --force` or `open -o` over an existing world-readable file never leaves the secret
+readable by others.
+
+An output replaces an existing file without asking, except a file the command reads: `seal`, `open`
+and `sign` refuse (exit 2, nothing written) an output that is their key or their input under any
+name, so `pqbox sign --key k.sec -i msg -o k.sec` cannot destroy the key. `keygen` refuses existing
+files unless `--force` is given, and then replaces the pair as a whole: if either file cannot be
+written, the old pair stays in place.
 
 ## Wire format
 

@@ -5,16 +5,29 @@
 //   seal PUB IN OUT
 //   open SEC IN OUT
 //   sign SEC IN OUT
-//   verify PUB IN SIG              exit 0 when valid, 1 otherwise
+//   verify PUB IN SIG              exit 0 when valid, 1 with "BAD signature" when not
 //   derive-key PASSWORD SALT_HEX M T P LEN   prints the Argon2id key in hex
 //
+// Any other failure exits 2. Secret keys and opened plaintexts are written with mode 0600.
+//
 // PQBOX_ALLOW_SUITES (comma-separated) lists the suites accepted besides pqbox-max.
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import * as pqbox from "../../packages/pqbox-js/dist/index.js";
 
 const [cmd, ...args] = process.argv.slice(2);
 const read = (p) => new Uint8Array(readFileSync(p));
 const opts = { allowSuites: (process.env.PQBOX_ALLOW_SUITES ?? "").split(",").filter(Boolean) };
+
+// The mode of openSync is reduced by the umask and ignored for an existing file; fchmod sets it.
+function writeSecret(path, data) {
+  const fd = openSync(path, "w", 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function usage() {
   console.error("usage: js_tool.mjs keygen kem|sign SUITE PREFIX | seal PUB IN OUT | open SEC IN OUT | sign SEC IN OUT | verify PUB IN SIG | derive-key PASSWORD SALT_HEX M T P LEN");
@@ -28,7 +41,7 @@ try {
       if (!prefix || (kind !== "kem" && kind !== "sign")) usage();
       const kp = kind === "kem" ? pqbox.kemKeygen(suite) : pqbox.signKeygen(suite);
       writeFileSync(`${prefix}.pub`, kp.publicKey);
-      writeFileSync(`${prefix}.sec`, kp.secretKey, { mode: 0o600 });
+      writeSecret(`${prefix}.sec`, kp.secretKey);
       break;
     }
     case "seal": {
@@ -40,7 +53,7 @@ try {
     case "open": {
       const [sec, input, output] = args;
       if (!output) usage();
-      writeFileSync(output, pqbox.open(read(sec), read(input), opts));
+      writeSecret(output, pqbox.open(read(sec), read(input), opts));
       break;
     }
     case "sign": {
@@ -52,7 +65,9 @@ try {
     case "verify": {
       const [pub, input, sig] = args;
       if (!sig) usage();
-      process.exit(pqbox.verify(read(pub), read(input), read(sig), opts) ? 0 : 1);
+      if (pqbox.verify(read(pub), read(input), read(sig), opts)) process.exit(0);
+      console.error("BAD signature");
+      process.exit(1);
       break;
     }
     case "derive-key": {
@@ -73,5 +88,5 @@ try {
   }
 } catch (e) {
   console.error(`js_tool: ${e instanceof pqbox.PqboxError ? `${e.code}: ${e.message}` : e}`);
-  process.exit(1);
+  process.exit(2);
 }

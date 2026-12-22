@@ -63,7 +63,7 @@ enum Command {
         /// Write raw bytes instead of base64.
         #[arg(long)]
         raw: bool,
-        /// Overwrite existing files.
+        /// Overwrite existing files. If anything fails, the existing pair is left as it was.
         #[arg(long)]
         force: bool,
     },
@@ -75,7 +75,7 @@ enum Command {
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
         input: String,
-        /// Output file ("-" for stdout).
+        /// Output file ("-" for stdout). It cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
         output: String,
         /// Write raw bytes instead of base64.
@@ -92,7 +92,8 @@ enum Command {
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
         input: String,
-        /// Output file ("-" for stdout). A file is replaced atomically and gets mode 0600.
+        /// Output file ("-" for stdout). A file is replaced atomically and gets mode 0600. It
+        /// cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
         output: String,
         #[command(flatten)]
@@ -106,7 +107,7 @@ enum Command {
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
         input: String,
-        /// Output file ("-" for stdout).
+        /// Output file ("-" for stdout). It cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
         output: String,
         /// Write raw bytes instead of base64.
@@ -209,8 +210,86 @@ fn read_input(path: &str) -> Res<Zeroizing<Vec<u8>>> {
     }
 }
 
-/// Writes to stdout (`-`) or to a file through [`write_file`], replacing any existing file.
-/// `secret` outputs (decrypted plaintext) get mode 0600.
+/// A file that a command reads or writes: a path, or a standard stream.
+enum Endpoint<'a> {
+    File(&'a Path),
+    Stdin,
+    Stdout,
+}
+
+impl<'a> Endpoint<'a> {
+    /// The input of a command: stdin for `-`.
+    fn input(path: &'a str) -> Self {
+        if path == "-" {
+            Self::Stdin
+        } else {
+            Self::File(Path::new(path))
+        }
+    }
+
+    /// The device and inode: the same for every name of a file (another spelling on a
+    /// case-insensitive disk, a symbolic or hard link). A stream has one when it is redirected
+    /// from or to a regular file, not when it is a pipe or a terminal.
+    #[cfg(unix)]
+    fn inode(&self) -> Option<(u64, u64)> {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::MetadataExt;
+        let stream = |fd: std::os::fd::BorrowedFd| {
+            let meta = File::from(fd.try_clone_to_owned().ok()?).metadata().ok()?;
+            meta.is_file().then_some(meta)
+        };
+        let meta = match self {
+            Self::File(path) => fs::metadata(path).ok(),
+            Self::Stdin => stream(io::stdin().as_fd()),
+            Self::Stdout => stream(io::stdout().as_fd()),
+        }?;
+        Some((meta.dev(), meta.ino()))
+    }
+
+    /// Elsewhere only the canonical path counts. A hard link is then not recognized, but replacing
+    /// it leaves the file under its other name.
+    #[cfg(not(unix))]
+    fn inode(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    fn canonical(&self) -> Option<PathBuf> {
+        match self {
+            Self::File(path) => fs::canonicalize(path).ok(),
+            Self::Stdin | Self::Stdout => None,
+        }
+    }
+
+    fn is_same_file(&self, other: &Self) -> bool {
+        (self.inode().is_some() && self.inode() == other.inode())
+            || (self.canonical().is_some() && self.canonical() == other.canonical())
+    }
+}
+
+/// Refuses an output that is one of the files the command reads, before anything is read or
+/// written: `sign --key k.sec -o k.sec` would replace the secret key by a signature.
+fn check_output(output: &str, reads: &[(&str, Endpoint)]) -> Res<()> {
+    let out = if output == "-" {
+        Endpoint::Stdout
+    } else {
+        let path = Path::new(output);
+        match fs::metadata(path) {
+            Ok(m) if m.is_dir() => return Err(format!("{output}: is a directory").into()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            // What is there cannot be told, so neither can whether it is safe to replace.
+            Err(e) => return Err(format!("{output}: {e}").into()),
+        }
+        Endpoint::File(path)
+    };
+    match reads.iter().find(|(_, read)| out.is_same_file(read)) {
+        Some((what, _)) => Err(format!("the output is the same file as the {what}: choose another output").into()),
+        None => Ok(()),
+    }
+}
+
+/// Writes to stdout (`-`) or to a file, atomically, replacing any existing file.
+/// `secret` outputs (decrypted plaintext) get mode 0600. Call [`check_output`] first.
 fn write_output(path: &str, data: &[u8], secret: bool) -> Res<()> {
     if path == "-" {
         let mut out = io::stdout().lock();
@@ -218,25 +297,26 @@ fn write_output(path: &str, data: &[u8], secret: bool) -> Res<()> {
         out.flush()?;
         Ok(())
     } else {
-        write_file(Path::new(path), data, secret, true)
+        Pending::write(Path::new(path), data, secret)?.place(true)
     }
+}
+
+/// An unused hidden name next to `path`, ending in `.<extension>`.
+fn hidden_name(path: &Path, extension: &str) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+    let mut hidden = std::ffi::OsString::from(".");
+    hidden.push(name);
+    hidden.push(format!(".{:016x}.{extension}", rand_core::Rng::next_u64(&mut rng())));
+    Ok(path.with_file_name(hidden))
 }
 
 /// Creates a fresh temporary file next to `path`, with mode 0600 on Unix when `secret`.
 fn create_temp(path: &Path, secret: bool) -> io::Result<(PathBuf, File)> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
-    let dir = match path.parent() {
-        Some(d) if !d.as_os_str().is_empty() => d,
-        _ => Path::new("."),
-    };
     let mut attempts = 0;
     loop {
-        let mut tmp_name = std::ffi::OsString::from(".");
-        tmp_name.push(name);
-        tmp_name.push(format!(".{:016x}.tmp", rand_core::Rng::next_u64(&mut rng())));
-        let tmp = dir.join(tmp_name);
+        let tmp = hidden_name(path, "tmp")?;
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -254,47 +334,122 @@ fn create_temp(path: &Path, secret: bool) -> io::Result<(PathBuf, File)> {
     }
 }
 
-/// Writes `data` to `path` atomically: into a new temporary file in the same directory (mode 0600
-/// from its creation when `secret`), flushed to disk, then renamed over `path`. Without
-/// `overwrite`, the file is linked into place only if `path` does not exist yet.
+/// A complete new file, flushed to disk under a temporary name in the directory of its target.
+/// [`place`](Self::place) moves it there in one step, so a crash leaves either the old file or the
+/// complete new one; dropping it instead removes it.
 ///
-/// A secret therefore never sits on disk with wider permissions than 0600, even when it replaces
-/// an existing file that had them, and a crash leaves either the old file or the complete new one.
-fn write_file(path: &Path, data: &[u8], secret: bool, overwrite: bool) -> Res<()> {
-    let describe = |e: io::Error| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            Failure::from(format!("{} already exists (use --force to overwrite)", path.display()))
-        } else {
-            Failure::from(format!("{}: {e}", path.display()))
+/// A secret has mode 0600 from its creation: it never sits on disk with wider permissions, even
+/// when it replaces an existing file that had them.
+struct Pending<'a> {
+    tmp: PathBuf,
+    target: &'a Path,
+}
+
+impl<'a> Pending<'a> {
+    fn write(target: &'a Path, data: &[u8], secret: bool) -> Res<Self> {
+        let describe = |e: io::Error| Failure::from(format!("{}: {e}", target.display()));
+        let (tmp, mut file) = create_temp(target, secret).map_err(describe)?;
+        let pending = Self { tmp, target };
+        // A umask can only have removed permissions, and the owner's are given back. Filesystems
+        // without permissions may refuse; the file is then as private as they can make it.
+        #[cfg(unix)]
+        if secret {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
-    };
-    let (tmp, mut file) = create_temp(path, secret).map_err(describe)?;
-    let written = file.write_all(data).and_then(|()| file.sync_all());
-    drop(file);
-    let placed = written.and_then(|()| {
-        if overwrite {
-            fs::rename(&tmp, path)
+        let written = file.write_all(data).and_then(|()| file.sync_all());
+        drop(file); // Windows does not remove or rename an open file.
+        written.map_err(describe)?;
+        Ok(pending)
+    }
+
+    /// Moves the file to its target. Without `overwrite`, only if the target does not exist yet.
+    fn place(&self, overwrite: bool) -> Res<()> {
+        let target = self.target;
+        let placed = if overwrite {
+            fs::rename(&self.tmp, target)
         } else {
             // hard_link fails with AlreadyExists instead of replacing the target. Filesystems
             // without hard links fall back to a rename after an existence check.
-            match fs::hard_link(&tmp, path) {
-                Ok(()) => fs::remove_file(&tmp),
+            match fs::hard_link(&self.tmp, target) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-                Err(_) if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
-                Err(_) => fs::rename(&tmp, path),
+                Err(_) if target.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(_) => fs::rename(&self.tmp, target),
+                Ok(()) => Ok(()),
             }
+        };
+        placed.map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                exists(target)
+            } else {
+                Failure::from(format!("{}: {e}", target.display()))
+            }
+        })?;
+        // Persist the rename itself (best effort: not every platform can sync a directory).
+        #[cfg(unix)]
+        if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = File::open(dir).and_then(|d| d.sync_all());
         }
+        Ok(())
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        // Does nothing once the file was renamed into place.
+        let _ = fs::remove_file(&self.tmp);
+    }
+}
+
+fn exists(path: &Path) -> Failure {
+    format!("{} already exists (use --force to overwrite)", path.display()).into()
+}
+
+/// Puts a new key pair in place, or, on any failure, leaves the files as they were.
+///
+/// The public key goes first and the secret key last, in one rename: the old secret key is only
+/// ever replaced by the last step, once its new public key is there. If that step fails, the old
+/// public key, kept under a hidden name until then, is put back.
+fn place_pair(public: &Pending, secret: &Pending, overwrite: bool) -> Res<()> {
+    let target = public.target;
+    let describe = |e: io::Error| Failure::from(format!("{}: {e}", target.display()));
+    let old = if overwrite && target.symlink_metadata().is_ok() {
+        let old = hidden_name(target, "old").map_err(describe)?;
+        // A second name, so that the public key is never missing; without hard links, it is moved.
+        fs::hard_link(target, &old)
+            .or_else(|_| fs::rename(target, &old))
+            .map_err(describe)?;
+        Some(old)
+    } else {
+        None
+    };
+    let mut public_placed = false;
+    let result = public.place(overwrite).and_then(|()| {
+        public_placed = true;
+        secret.place(overwrite)
     });
-    if let Err(e) = placed {
-        let _ = fs::remove_file(&tmp);
-        return Err(describe(e));
+    let undone = match (&result, &old) {
+        (Err(_), Some(old)) => fs::rename(old, target),
+        (Err(_), None) if public_placed => fs::remove_file(target),
+        _ => Ok(()),
+    };
+    match (result, undone) {
+        (Err(e), Err(undo_error)) => Err(format!(
+            "{}; {} may now hold a new public key that matches no secret key, and could not be put back ({undo_error}){}",
+            e.message,
+            target.display(),
+            old.map_or(String::new(), |old| format!(": the old one is {}", old.display())),
+        )
+        .into()),
+        (result, _) => {
+            // Renaming a file over another name of itself does nothing, so the second name of the
+            // old public key goes away here in every case.
+            if let Some(old) = old {
+                let _ = fs::remove_file(old);
+            }
+            result
+        }
     }
-    // Persist the rename itself (best effort: not every platform can sync a directory).
-    #[cfg(unix)]
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        let _ = File::open(dir).and_then(|d| d.sync_all());
-    }
-    Ok(())
 }
 
 /// Raw bytes, or base64 text with a trailing newline, in a zeroizing buffer of the exact size
@@ -355,16 +510,18 @@ fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res
     };
     let pub_path = with_ext(out, "pub");
     let sec_path = with_ext(out, "sec");
-    if !force {
-        // Refuse before writing anything, so a clash on the public key leaves no secret behind.
-        for p in [&sec_path, &pub_path] {
-            if p.symlink_metadata().is_ok() {
-                return Err(format!("{} already exists (use --force to overwrite)", p.display()).into());
-            }
+    // Refuse before writing anything.
+    for p in [&sec_path, &pub_path] {
+        if !force && p.symlink_metadata().is_ok() {
+            return Err(exists(p));
+        }
+        if p.is_dir() {
+            return Err(format!("{}: is a directory", p.display()).into());
         }
     }
-    write_file(&sec_path, &encode(&secret, raw), true, force)?;
-    write_file(&pub_path, &encode(&public, raw), false, force)?;
+    let secret = Pending::write(&sec_path, &encode(&secret, raw), true)?;
+    let public = Pending::write(&pub_path, &encode(&public, raw), false)?;
+    place_pair(&public, &secret, force)?;
     eprintln!("wrote {} and {} ({suite})", pub_path.display(), sec_path.display());
     Ok(())
 }
@@ -385,6 +542,13 @@ fn run(cli: Cli) -> Res<()> {
             raw,
             policy,
         } => {
+            check_output(
+                &output,
+                &[
+                    ("recipient's public key (--to)", Endpoint::File(&to)),
+                    ("input", Endpoint::input(&input)),
+                ],
+            )?;
             let pk = kem::PublicKey::from_bytes_with_policy(&read_object(&to)?, policy.get()?)?;
             let pt = read_input(&input)?;
             let sealed = pqbox::seal(&pk, &pt, &mut rng())?;
@@ -396,6 +560,13 @@ fn run(cli: Cli) -> Res<()> {
             output,
             policy,
         } => {
+            check_output(
+                &output,
+                &[
+                    ("secret key (--key)", Endpoint::File(&key)),
+                    ("input", Endpoint::input(&input)),
+                ],
+            )?;
             let policy = policy.get()?;
             let sk = kem::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy)?;
             let sealed = decode(&read_input(&input)?)?;
@@ -409,6 +580,13 @@ fn run(cli: Cli) -> Res<()> {
             raw,
             policy,
         } => {
+            check_output(
+                &output,
+                &[
+                    ("secret key (--key)", Endpoint::File(&key)),
+                    ("input", Endpoint::input(&input)),
+                ],
+            )?;
             let sk = sign::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy.get()?)?;
             let msg = read_input(&input)?;
             let sig = sk.sign(&msg, &mut rng())?;
@@ -493,6 +671,100 @@ fn main() -> ExitCode {
                 eprintln!("error: {}", f.message);
             }
             ExitCode::from(f.code)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty directory with its own prefix for a key pair, removed on drop.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("pqbox-cli-unit-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// Every file of the directory with its contents, sorted.
+        fn files(&self) -> Vec<(String, String)> {
+            let mut files: Vec<_> = fs::read_dir(&self.0)
+                .unwrap()
+                .map(|e| e.unwrap())
+                .map(|e| {
+                    let name = e.file_name().into_string().unwrap();
+                    (name, fs::read_to_string(e.path()).unwrap_or_else(|_| "?".into()))
+                })
+                .collect();
+            files.sort();
+            files
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn named(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        files.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+    }
+
+    /// Places a new pair whose secret or public key cannot be moved into place: its temporary file
+    /// is gone, which fails the rename as a full disk or a refused permission would.
+    fn place_broken_pair(dir: &Dir, broken: &str, overwrite: bool) -> Failure {
+        let (public_path, secret_path) = (dir.0.join("k.pub"), dir.0.join("k.sec"));
+        let public = Pending::write(&public_path, b"new public", false).ok().unwrap();
+        let secret = Pending::write(&secret_path, b"new secret", true).ok().unwrap();
+        fs::remove_file(if broken == "public" { &public.tmp } else { &secret.tmp }).unwrap();
+        place_pair(&public, &secret, overwrite).expect_err("the pair cannot be placed")
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_the_old_pair_whole() {
+        for broken in ["public", "secret"] {
+            let dir = Dir::new(&format!("replace-{broken}"));
+            fs::write(dir.0.join("k.pub"), "old public").unwrap();
+            fs::write(dir.0.join("k.sec"), "old secret").unwrap();
+            let failure = place_broken_pair(&dir, broken, true);
+            assert_eq!(failure.code, 2);
+            assert_eq!(
+                dir.files(),
+                named(&[("k.pub", "old public"), ("k.sec", "old secret")]),
+                "{broken}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_first_pair_leaves_nothing() {
+        for broken in ["public", "secret"] {
+            for overwrite in [false, true] {
+                let dir = Dir::new(&format!("first-{broken}-{overwrite}"));
+                place_broken_pair(&dir, broken, overwrite);
+                assert_eq!(dir.files(), [], "{broken}, overwrite: {overwrite}");
+            }
+        }
+    }
+
+    /// Without --force, a file that appears after the first check is not replaced.
+    #[test]
+    fn a_pair_never_replaces_a_file_without_overwrite() {
+        for name in ["k.pub", "k.sec"] {
+            let dir = Dir::new(&format!("race-{name}"));
+            let (public_path, secret_path) = (dir.0.join("k.pub"), dir.0.join("k.sec"));
+            let public = Pending::write(&public_path, b"new public", false).ok().unwrap();
+            let secret = Pending::write(&secret_path, b"new secret", true).ok().unwrap();
+            fs::write(dir.0.join(name), "someone else's").unwrap();
+            let failure = place_pair(&public, &secret, false).unwrap_err();
+            assert!(failure.message.contains("already exists"), "{}", failure.message);
+            drop((public, secret));
+            assert_eq!(dir.files(), named(&[(name, "someone else's")]));
         }
     }
 }

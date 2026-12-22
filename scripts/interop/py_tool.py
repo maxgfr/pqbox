@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Interop helper: the pqbox Python bindings behind a small CLI that reads and writes raw
 (serialized) files. Used by scripts/interop.sh. PQBOX_ALLOW_SUITES (comma-separated) lists the
-suites accepted besides pqbox-max."""
+suites accepted besides pqbox-max. `verify` exits 0 when the signature is valid, 1 with "BAD
+signature" when it is not, and 2 when it could not be checked, as the CLI does."""
 
 import argparse
 import os
@@ -9,6 +10,14 @@ import sys
 from pathlib import Path
 
 import pqbox
+
+
+def write_secret(path: str, data: bytes) -> None:
+    """Writes a secret key or a plaintext with mode 0600, whatever the umask and an existing file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        os.fchmod(fd, 0o600)
+        f.write(data)
 
 
 def main() -> int:
@@ -44,11 +53,11 @@ def main() -> int:
         gen = pqbox.kem_keygen if a.kind == "kem" else pqbox.sign_keygen
         pk, sk = gen(a.suite)
         Path(a.prefix + ".pub").write_bytes(pk)
-        Path(a.prefix + ".sec").write_bytes(sk)
+        write_secret(a.prefix + ".sec", sk)
     elif a.cmd == "seal":
         Path(a.output).write_bytes(pqbox.seal(read(a.pub), read(a.input), allow_suites=allow))
     elif a.cmd == "open":
-        Path(a.output).write_bytes(pqbox.open(read(a.sec), read(a.input), allow_suites=allow))
+        write_secret(a.output, pqbox.open(read(a.sec), read(a.input), allow_suites=allow))
     elif a.cmd == "sign":
         Path(a.output).write_bytes(pqbox.sign(read(a.sec), read(a.input), allow_suites=allow))
     elif a.cmd == "derive-key":
@@ -60,10 +69,10 @@ def main() -> int:
         try:
             ok = pqbox.verify(read(a.pub), read(a.input), read(a.sig), allow_suites=allow)
         except pqbox.PqboxError as e:
-            print(e, file=sys.stderr)
-            return 1
+            print(f"error: {e}", file=sys.stderr)
+            return 2
         if not ok:
-            print("signature verification failed", file=sys.stderr)
+            print("BAD signature", file=sys.stderr)
         return 0 if ok else 1
     return 0
 

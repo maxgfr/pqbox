@@ -120,11 +120,19 @@ describe("byte inputs", () => {
       "SharedArrayBuffer": shared,
       "DataView": new DataView(aad.buffer),
       "array": [...aad],
+      "empty array": [],
       "array-like object": { length: 2, 0: 1, 1: 2 },
       "proxy of a Uint8Array": new Proxy(aad, {}),
       "Uint8Array that went through JSON": JSON.parse(JSON.stringify(aad)),
+      "Buffer.toJSON()": Buffer.from(aad).toJSON(),
+      "empty Buffer.toJSON()": Buffer.alloc(0).toJSON(),
+      "Buffer that went through JSON": JSON.parse(JSON.stringify(Buffer.from(aad))),
+      "Buffer as base64 JSON": { type: "Buffer", data: "base64:dXNlci1hbGljZQ==" },
       "Blob": new Blob([aad as BlobPart]),
       "Map": new Map([["aad", aad]]),
+      "Set": new Set([aad]),
+      "Promise": Promise.resolve({ aad }),
+      "Date": new Date(0),
       "function": () => aad,
       "string": "user-alice",
       "number": 42,
@@ -135,7 +143,42 @@ describe("byte inputs", () => {
       expect(thrown(() => pqbox.encrypt(key, text("m"), options)), kind).toMatchObject({ code: "InvalidParams" });
       expect(thrown(() => pqbox.decrypt(key, boxed, options)), kind).toMatchObject({ code: "InvalidParams" });
       expect(thrown(() => pqbox.hkdfSha256(key, options)), kind).toMatchObject({ code: "InvalidParams" });
+      // passwordDeriveKey("pw", salt, 64) derived 32 bytes, and a Uint8Array gave its own length.
+      const derive = () => pqbox.passwordDeriveKey("pw", salt, options);
+      expect(thrown(derive), kind).toMatchObject({ code: "InvalidParams" });
     }
+  });
+
+  it("refuses bytes passed in place of the options of every other function", () => {
+    const aad = text("user-alice");
+    const misplaced: Record<string, unknown> = {
+      "Uint8Array": aad,
+      "empty Uint8Array": new Uint8Array(),
+      "Buffer": Buffer.from(aad),
+      "ArrayBuffer": aad.buffer,
+      "SharedArrayBuffer": new SharedArrayBuffer(4),
+      "DataView": new DataView(aad.buffer),
+      "Uint8Array of another realm": runInNewContext("Uint8Array.of(1, 2)"),
+      "ArrayBuffer of another realm": runInNewContext("new ArrayBuffer(4)"),
+      "array": [...aad],
+      "empty array": [],
+      "array-like object": { length: 2, 0: 1, 1: 2 },
+      "Uint8Array that went through JSON": JSON.parse(JSON.stringify(aad)),
+      "Buffer.toJSON()": Buffer.from(aad).toJSON(),
+    };
+    const calls: Record<string, (options: never) => unknown> = {
+      kemEncapsulate: (o) => pqbox.kemEncapsulate(kem.publicKey, o),
+      kemDecapsulate: (o) => pqbox.kemDecapsulate(kem.secretKey, enc.ciphertext, o),
+      sign: (o) => pqbox.sign(signer.secretKey, text("m"), o),
+      verify: (o) => pqbox.verify(signer.publicKey, text("m"), sig, o),
+      seal: (o) => pqbox.seal(kem.publicKey, text("m"), o),
+      open: (o) => pqbox.open(kem.secretKey, box, o),
+      passwordHash: (o) => pqbox.passwordHash("pw", o),
+      passwordVerify: (o) => pqbox.passwordVerify("pw", phc, o),
+    };
+    for (const [kind, value] of Object.entries(misplaced))
+      for (const [name, f] of Object.entries(calls))
+        expect(thrown(() => f(value as never)), `${name}: ${kind}`).toMatchObject({ code: "InvalidParams" });
   });
 
   it("accepts every kind of options object", () => {
@@ -144,13 +187,102 @@ describe("byte inputs", () => {
     class Options {
       aad = aad;
     }
+    class Tagged extends Options {
+      readonly [Symbol.toStringTag] = "Tagged";
+    }
+    class TaggedOnPrototype extends Options {
+      get [Symbol.toStringTag]() {
+        return "TaggedOnPrototype";
+      }
+    }
+    // What `import * as options` gives.
+    const namespace = Object.defineProperty(Object.assign(Object.create(null) as { aad: Uint8Array }, { aad }), Symbol.toStringTag, {
+      value: "Module",
+    });
     const kinds: { aad: Uint8Array }[] = [
       new Options(),
+      new Tagged(),
+      new TaggedOnPrototype(),
+      namespace,
       Object.assign(Object.create(null) as object, { aad }),
       Object.freeze({ aad }),
       runInNewContext("({ aad })", { aad }) as { aad: Uint8Array },
     ];
     for (const options of kinds) expect(pqbox.decrypt(key, withAad, options)).toEqual(text("m"));
+  });
+
+  it("accepts the documented options of every function, and no options", () => {
+    const allowSuites = Object.freeze(["xwing"] as const);
+    for (const options of [undefined, {}, { allowSuites: [] }, { allowSuites }]) {
+      expect(pqbox.open(kem.secretKey, pqbox.seal(kem.publicKey, text("m"), options), options)).toEqual(text("m"));
+      expect(pqbox.verify(signer.publicKey, text("m"), pqbox.sign(signer.secretKey, text("m"), options), options)).toBe(true);
+      const { ciphertext, sharedSecret } = pqbox.kemEncapsulate(kem.publicKey, options);
+      expect(pqbox.kemDecapsulate(kem.secretKey, ciphertext, options)).toEqual(sharedSecret);
+    }
+    const legacy = pqbox.kemKeygen("xwing");
+    expect(pqbox.open(legacy.secretKey, pqbox.seal(legacy.publicKey, text("m"), { allowSuites }), { allowSuites })).toEqual(
+      text("m"),
+    );
+    expect(pqbox.hkdfSha256(key, { salt, info: context, length: 5 })).toHaveLength(5);
+    expect(pqbox.hkdfSha256(key, {})).toEqual(pqbox.hkdfSha256(key));
+    expect(pqbox.passwordDeriveKey("pw", salt, { ...cheap, length: 64 })).toHaveLength(64);
+    // Unknown properties do not change the meaning of the known ones, and are left alone.
+    const extra = { aad: context, type: "note", data: 1 } as object;
+    expect(pqbox.decrypt(key, pqbox.encrypt(key, text("m"), extra), { aad: context })).toEqual(text("m"));
+  });
+
+  it("uses the value it checked", () => {
+    // Read again after the check, the element was 256 and sha256 got a zero byte.
+    const reads: number[] = [];
+    const changing = (first: number, then: number) => ({
+      length: 1,
+      get 0() {
+        reads.push(0);
+        return reads.length === 1 ? first : then;
+      },
+    });
+    expect(pqbox.sha256(changing(73, 256) as never)).toEqual(pqbox.sha256(Uint8Array.of(73)));
+    expect(reads).toEqual([0]);
+    reads.length = 0;
+    expect(thrown(() => pqbox.sha256(changing(256, 73) as never))).toMatchObject({ code: "InvalidParams" });
+    let lengths = 0;
+    const shrinking = {
+      get length() {
+        return lengths++ === 0 ? 3 : 1;
+      },
+      0: 1,
+      1: 2,
+      2: 3,
+    };
+    expect(pqbox.sha256(shrinking as never)).toEqual(pqbox.sha256(Uint8Array.of(1, 2, 3)));
+    // The names in allowSuites, too.
+    let names = 0;
+    const list = Object.defineProperty([""], 0, { get: () => (names++ === 0 ? "xwing" : 7) });
+    expect(pqbox.seal(kem.publicKey, text("m"), { allowSuites: list as never })).toBeInstanceOf(Uint8Array);
+    expect(names).toBe(1);
+  });
+
+  it("reads the real length of a typed array", () => {
+    const expected = pqbox.sha256(Uint8Array.of(1, 2, 3));
+    for (const length of [0, 1, 64]) {
+      const fake = Object.defineProperty(Uint8Array.of(1, 2, 3), "length", { value: length });
+      expect(pqbox.sha256(fake), `length ${length}`).toEqual(expected);
+    }
+  });
+
+  it("copies long array-like values whole", () => {
+    for (const n of [0, 1, 4095, 4096, 4097, 8192, 20000]) {
+      const data = Uint8Array.from({ length: n }, (_, i) => i % 251);
+      expect(pqbox.sha256([...data] as never), `${n}`).toEqual(pqbox.sha256(data));
+      const wrongAtTheEnd = [...data, 256];
+      expect(thrown(() => pqbox.sha256(wrongAtTheEnd as never))).toMatchObject({ code: "InvalidParams" });
+    }
+  });
+
+  it("refuses an array whose buffer was transferred", () => {
+    const moved = text("message");
+    structuredClone(moved, { transfer: [moved.buffer] });
+    expect(thrown(() => pqbox.sha256(moved))).toMatchObject({ code: "InvalidParams" });
   });
 
   it("does not repeat the value in the error", () => {

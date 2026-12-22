@@ -197,7 +197,8 @@ This is also the run every release starts once it is tagged. It builds and tags 
 checks that the tag is on `main` and has a published GitHub release, then runs the three publish
 jobs: crates.io from a checkout of the tag, PyPI (`pypa/gh-action-pypi-publish`) and npm from the
 release's wheels, sdist and npm tarball, checked against its `SHA256SUMS` and their attestations
-(built by `release.yml` on `main`). Each job skips a
+(built by `release.yml` on `main`). A release that lacks one of the five wheels, or any package
+`SHA256SUMS` lists, is refused as a whole. Each job skips a
 version the registry already has, so publishing a tag again is safe.
 
 ## Dependency updates

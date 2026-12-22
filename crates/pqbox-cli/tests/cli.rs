@@ -241,6 +241,266 @@ fn keygen_refuses_before_writing_when_the_public_key_exists() {
     assert_eq!(fs::read(dir.path("k.pub")).unwrap(), b"someone else's key");
 }
 
+/// Regression: `keygen --force` replaced the secret key, then failed on the public key: the old
+/// secret key was lost and the new one sat next to an old public key.
+#[test]
+fn keygen_force_keeps_the_old_pair_when_a_key_cannot_be_written() {
+    for blocked in ["k.pub", "k.sec"] {
+        for kind in ["kem", "sign"] {
+            let dir = TempDir::new();
+            let prefix = dir.path("k");
+            ok(&["keygen", kind, "-o", s(&prefix)], b"");
+            let kept = if blocked == "k.pub" { "k.sec" } else { "k.pub" };
+            let before = fs::read(dir.path(kept)).unwrap();
+            fs::remove_file(dir.path(blocked)).unwrap();
+            fs::create_dir(dir.path(blocked)).unwrap();
+            let out = run(&["keygen", kind, "-o", s(&prefix), "--force"], b"");
+            assert_eq!(out.status.code(), Some(2), "{blocked}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(blocked));
+            assert_eq!(fs::read(dir.path(kept)).unwrap(), before, "{blocked}: {kept} changed");
+            assert!(dir.path(blocked).is_dir());
+            assert_eq!(entries(&dir), ["k.pub", "k.sec"]);
+        }
+    }
+}
+
+/// The old pair is also kept when the last step, replacing the secret key, is refused. macOS can
+/// make one file immutable without root.
+#[cfg(target_os = "macos")]
+#[test]
+fn keygen_force_keeps_the_old_pair_when_one_file_is_immutable() {
+    for locked in ["k.pub", "k.sec"] {
+        let dir = TempDir::new();
+        let prefix = dir.path("k");
+        ok(&["keygen", "kem", "-o", s(&prefix)], b"");
+        let read = |name| fs::read(dir.path(name)).unwrap();
+        let before = (read("k.pub"), read("k.sec"));
+        let chflags = |flag: &str| {
+            let status = Command::new("chflags").args([flag, s(&dir.path(locked))]).status();
+            assert!(status.unwrap().success());
+        };
+        chflags("uchg");
+        let out = run(&["keygen", "kem", "-o", s(&prefix), "--force"], b"");
+        chflags("nouchg");
+        assert_eq!(out.status.code(), Some(2), "{locked}");
+        assert!((read("k.pub"), read("k.sec")) == before, "{locked}: the pair changed");
+        assert_eq!(entries(&dir), ["k.pub", "k.sec"], "{locked}");
+    }
+}
+
+#[test]
+fn keygen_force_writes_a_matching_pair_and_nothing_else() {
+    let dir = TempDir::new();
+    let prefix = dir.path("k");
+    for present in [&["k.pub", "k.sec"][..], &["k.sec"], &["k.pub"], &[]] {
+        for name in ["k.pub", "k.sec"] {
+            let _ = fs::remove_file(dir.path(name));
+        }
+        for name in present {
+            fs::write(dir.path(name), b"old").unwrap();
+        }
+        ok(&["keygen", "kem", "-o", s(&prefix), "--force"], b"");
+        assert_eq!(entries(&dir), ["k.pub", "k.sec"], "over {present:?}");
+        let sealed = ok(&["seal", "--to", s(&dir.path("k.pub"))], b"hi");
+        assert_eq!(ok(&["open", "--key", s(&dir.path("k.sec"))], &sealed), b"hi");
+    }
+}
+
+/// Every command that writes, with every file it reads: (command, option, file).
+const READS: [(&str, &str, &str); 6] = [
+    ("seal", "--to", "k.pub"),
+    ("seal", "-i", "msg"),
+    ("open", "--key", "k.sec"),
+    ("open", "-i", "box"),
+    ("sign", "--key", "s.sec"),
+    ("sign", "-i", "msg"),
+];
+
+/// The keys k (KEM) and s (signing), a message `msg` and a sealed box `box`.
+fn key_directory() -> TempDir {
+    let dir = TempDir::new();
+    ok(&["keygen", "kem", "-o", s(&dir.path("k"))], b"");
+    ok(&["keygen", "sign", "-o", s(&dir.path("s"))], b"");
+    fs::write(dir.path("msg"), b"message").unwrap();
+    let sealed = ok(&["seal", "--to", s(&dir.path("k.pub"))], b"message");
+    fs::write(dir.path("box"), sealed).unwrap();
+    dir
+}
+
+/// Runs `command` with `output` as its output and checks that it is refused and changes nothing.
+/// `option` is given as `alias` when there is one, and the other files under their own names.
+fn output_is_refused(dir: &TempDir, command: &str, option: &str, alias: &Path, output: &Path) {
+    let snapshot = || -> Vec<(String, Vec<u8>)> {
+        entries(dir)
+            .into_iter()
+            .map(|n| (n.clone(), fs::read(dir.path(&n)).unwrap_or_default()))
+            .collect()
+    };
+    let before = snapshot();
+    let mut args = vec![command.to_string()];
+    for (c, o, file) in READS {
+        if c == command {
+            let path = if o == option {
+                alias.to_path_buf()
+            } else {
+                dir.path(file)
+            };
+            args.extend([o.to_string(), s(&path).to_string()]);
+        }
+    }
+    args.extend(["-o".to_string(), s(output).to_string()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(&args, b"");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        snapshot() == before,
+        "{args:?} changed the directory: {:?}",
+        entries(dir)
+    );
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+    assert!(err.contains("the output is the same file as"), "{args:?}: {err}");
+}
+
+/// Regression: `sign --key k.sec -o k.sec` replaced the secret key by a signature.
+#[test]
+fn an_output_is_never_a_file_the_command_reads() {
+    let dir = key_directory();
+    for (command, option, file) in READS {
+        let path = dir.path(file);
+        output_is_refused(&dir, command, option, &path, &path);
+        // Another spelling of the same path.
+        let detour = dir.0.join(".").join("..").join(dir.0.file_name().unwrap()).join(file);
+        output_is_refused(&dir, command, option, &path, &detour);
+        output_is_refused(&dir, command, option, &detour, &path);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_is_never_a_link_to_a_file_the_command_reads() {
+    use std::os::unix::fs::symlink;
+    for (command, option, file) in READS {
+        let dir = key_directory();
+        let path = dir.path(file);
+        let (soft, hard) = (dir.path("soft"), dir.path("hard"));
+        symlink(file, &soft).unwrap();
+        fs::hard_link(&path, &hard).unwrap();
+        for (alias, output) in [
+            (&path, &soft),
+            (&soft, &path),
+            (&soft, &soft),
+            (&path, &hard),
+            (&hard, &path),
+        ] {
+            output_is_refused(&dir, command, option, alias, output);
+        }
+        // Through a link to the directory.
+        symlink(".", dir.path("here")).unwrap();
+        output_is_refused(&dir, command, option, &path, &dir.path("here").join(file));
+    }
+}
+
+/// On a case-insensitive disk (the default on macOS and Windows), `K.SEC` is `k.sec`.
+#[test]
+fn an_output_is_never_another_case_of_a_file_the_command_reads() {
+    let dir = key_directory();
+    if !dir.path("K.SEC").exists() {
+        return; // A case-sensitive disk: K.SEC is another file.
+    }
+    for (command, option, file) in READS {
+        let upper = dir.path(&file.to_uppercase());
+        output_is_refused(&dir, command, option, &dir.path(file), &upper);
+        output_is_refused(&dir, command, option, &upper, &dir.path(file));
+    }
+}
+
+/// The same through the shell: input from, and output to, a redirected file.
+#[cfg(unix)]
+#[test]
+fn a_redirected_file_is_not_overwritten_either() {
+    let dir = key_directory();
+    let shell = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-c", script, bin()])
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for (script, file) in [
+        (r#""$0" seal --to k.pub -o msg < msg"#, "msg"),
+        (r#""$0" open --key k.sec -o box < box"#, "box"),
+        (r#""$0" sign --key s.sec -o msg < msg"#, "msg"),
+        (r#""$0" sign --key s.sec -i msg >> s.sec"#, "s.sec"),
+        (r#""$0" seal --to k.pub -i msg >> msg"#, "msg"),
+        (r#""$0" open --key k.sec < box >> box"#, "box"),
+    ] {
+        let before = fs::read(dir.path(file)).unwrap();
+        let (code, err) = shell(script);
+        assert!(fs::read(dir.path(file)).unwrap() == before, "{script} changed {file}");
+        assert_eq!(code, Some(2), "{script}: {err}");
+        assert!(err.contains("the output is the same file as"), "{script}: {err}");
+    }
+    // Redirections to other files, pipes and devices are not concerned.
+    for script in [
+        r#""$0" sign --key s.sec < msg > sig && "$0" verify --key s.pub --sig sig -i msg"#,
+        r#""$0" seal --to k.pub -i msg | "$0" open --key k.sec | cmp - msg"#,
+        r#""$0" sign --key s.sec < /dev/null > /dev/null"#,
+        r#""$0" seal --to k.pub < msg >> new && "$0" open --key k.sec < new | cmp - msg"#,
+    ] {
+        let (code, err) = shell(script);
+        assert_eq!(code, Some(0), "{script}: {err}");
+    }
+}
+
+#[test]
+fn an_existing_unrelated_output_is_still_replaced() {
+    let dir = key_directory();
+    for (args, name) in [
+        (["seal", "--to", "k.pub", "-i", "msg"], "new.box"),
+        (["open", "--key", "k.sec", "-i", "box"], "new.txt"),
+        (["sign", "--key", "s.sec", "-i", "msg"], "new.sig"),
+    ] {
+        let output = dir.path(name);
+        // Same contents as the input: only the identity of the files counts.
+        fs::copy(dir.path(args[4]), &output).unwrap();
+        let (key, input) = (dir.path(args[2]), dir.path(args[4]));
+        let before = fs::read(&output).unwrap();
+        ok(&[args[0], args[1], s(&key), args[3], s(&input), "-o", s(&output)], b"");
+        assert!(fs::read(&output).unwrap() != before, "{name}");
+    }
+    let out = run(&["sign", "--key", s(&dir.path("s.sec")), "-o", s(&dir.0)], b"m");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is a directory"));
+}
+
+/// Secrets get mode 0600 under every umask, also one that takes the owner's permissions away.
+#[cfg(unix)]
+#[test]
+fn secrets_have_mode_0600_whatever_the_umask() {
+    for umask in ["000", "022", "077", "277", "777"] {
+        let dir = key_directory();
+        let script = format!(
+            r#"umask {umask}; "$0" keygen kem -o new && "$0" keygen kem -o k --force && "$0" open --key "$1" -i "$2" -o plain"#
+        );
+        // k.sec is replaced, so the box is opened with a copy of the old key.
+        fs::copy(dir.path("k.sec"), dir.path("old.sec")).unwrap();
+        let out = Command::new("sh")
+            .args(["-c", &script, bin(), "old.sec", "box"])
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{umask}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for name in ["new.sec", "k.sec", "plain"] {
+            assert_eq!(mode(&dir.path(name)), 0o600, "{name} under umask {umask}");
+        }
+    }
+}
+
 fn sign_verify(suite: &str) {
     let dir = TempDir::new();
     ok(&["keygen", "sign", "--suite", suite, "-o", s(&dir.path("s"))], b"");

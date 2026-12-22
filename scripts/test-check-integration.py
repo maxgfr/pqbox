@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -93,6 +94,55 @@ class LockFileTests(unittest.TestCase):
     def test_scope_is_not_a_same_named_unscoped_package(self):
         data = json.dumps({"packages": {"node_modules/@other/pqbox": {"version": "1.3.0"}}})
         self.assertEqual(self.parse("package-lock.json", data)["pqbox"], set())
+
+    def test_aliases_are_resolved(self):
+        old, new = (1, 0, 0), (1, 4, 1)
+        cases = [
+            ("package-lock.json", json.dumps({"lockfileVersion": 1, "dependencies": {
+                "pqbox": {"version": "1.4.1"}, "legacy": {"version": "npm:pqbox@1.0.0"}}})),
+            ("package-lock.json", json.dumps({"lockfileVersion": 1, "dependencies": {
+                "pqbox": {"version": "1.4.1"},
+                "other": {"version": "1.0.0", "dependencies": {"@x/legacy": {"version": "npm:pqbox@1.0.0"}}}}})),
+            ("npm-shrinkwrap.json", json.dumps({"lockfileVersion": 1, "dependencies": {
+                "pqbox": {"version": "npm:pqbox@1.4.1"}, "legacy": {"version": "npm:pqbox@1.0.0"}}})),
+            ("package-lock.json", json.dumps({"lockfileVersion": 3, "packages": {
+                "node_modules/pqbox": {"version": "1.4.1"},
+                "node_modules/legacy": {"name": "pqbox", "version": "1.0.0"}}})),
+            ("bun.lock", '{"packages": {"pqbox": ["pqbox@1.4.1"], "legacy": ["pqbox@1.0.0"]}}'),
+            ("pnpm-lock.yaml", "importers:\n  .:\n    dependencies:\n      legacy:\n        specifier: npm:pqbox@1.0.0\n"
+                "packages:\n  pqbox@1.4.1:\n  pqbox@1.0.0:\n"),
+            ("yarn.lock", 'pqbox@^1.4.0:\n  version "1.4.1"\n"legacy@npm:pqbox@1.0.0":\n  version "1.0.0"\n'),
+            ("yarn.lock", 'pqbox@^1.4.0:\n  version "1.4.1"\n"legacy@npm:pqbox":\n  version "1.0.0"\n'),
+        ]
+        for filename, data in cases:
+            with self.subTest(filename=filename, data=data):
+                self.assertEqual(self.parse(filename, data)["pqbox"], {old, new})
+
+    def test_alias_named_pqbox_of_another_package(self):
+        for alias in ["npm:other@1.4.1", "npm:@other/pqbox@1.4.1", "npm:pqbox-extra@1.4.1"]:
+            lock = {"lockfileVersion": 1, "dependencies": {"pqbox": {"version": alias}}}
+            with self.subTest(alias=alias):
+                self.assertEqual(self.parse("package-lock.json", json.dumps(lock))["pqbox"], set())
+
+    def test_alias_without_an_exact_version_is_refused(self):
+        for alias in ["npm:pqbox", "npm:pqbox@latest", "npm:pqbox@^1.4.0"]:
+            lock = {"lockfileVersion": 1, "dependencies": {"legacy": {"version": alias}}}
+            with self.subTest(alias=alias), self.assertRaises(ValueError):
+                self.parse("package-lock.json", json.dumps(lock))
+
+    def test_command_refuses_an_obsolete_alias(self):
+        for filename in ["package-lock.json", "npm-shrinkwrap.json"]:
+            for legacy, code in [("npm:pqbox@1.0.0", 1), ("npm:pqbox@1.4.1", 0)]:
+                with self.subTest(filename=filename, legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                    subprocess.run(["git", "init", "-q", tmp], check=True)
+                    (Path(tmp) / filename).write_text(json.dumps({"lockfileVersion": 1, "dependencies": {
+                        "pqbox": {"version": "1.4.1"}, "legacy": {"version": legacy}}}))
+                    subprocess.run(["git", "-C", tmp, "add", filename], check=True)
+                    out = subprocess.run(
+                        [sys.executable, integration.__file__, tmp, "--require-pqbox"], capture_output=True, text=True)
+                    self.assertEqual(out.returncode, code, out.stdout + out.stderr)
+                    if code:
+                        self.assertIn(f"{filename}: pqbox 1.0.0 is outside the approved range", out.stderr)
 
     def test_missing_or_unrecognized_resolution(self):
         for filename, data in [

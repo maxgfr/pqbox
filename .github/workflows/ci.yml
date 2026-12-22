@@ -30,6 +30,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/test-check-integration.py
+      # The checks and the release gates themselves, run with stubs: each must fail when it checked nothing.
+      - run: python3 scripts/test-gates.py
+      - run: python3 scripts/test-upstream-watch.py
 
   rust:
     name: Rust (fmt, clippy, tests)
@@ -101,6 +104,7 @@ jobs:
           # A consumer that enables only some features does not get the others' crates. The
           # password-only tree (Argon2id, AEAD, hashes) has no post-quantum crate, no curve and no
           # libcrux, so none of libcrux's dependencies (such as proc-macro-error2) either.
+          set -o pipefail # an empty tree, from a cargo that failed, has none of them either
           check() {
             out=$(cargo tree --locked -p pqbox -e normal,build --target all --prefix none --no-default-features --features "$1" | sed 's/ (\*)//' | sort -u)
             printf '%s: %s crates\n' "${1:-no features}" "$(wc -l <<<"$out")"
@@ -239,7 +243,13 @@ jobs:
           # Fuzz the versions pqbox ships: Dependabot updates the root lockfile only.
           cp ../../../Cargo.lock Cargo.lock
           set -o pipefail # keep cargo's exit code through tee
-          for t in $(cargo +nightly fuzz list); do
+          # Not in the for line, which would ignore a failure and run nothing.
+          targets=$(cargo +nightly fuzz list)
+          if [ -z "$targets" ]; then
+            echo "::error::cargo fuzz lists no target: nothing was fuzzed"
+            exit 1
+          fi
+          for t in $targets; do
             cargo +nightly fuzz build -O --target "$FUZZ_TARGET" "$t"
             cargo +nightly fuzz run -O --target "$FUZZ_TARGET" "$t" -- \
               -max_total_time=60 -rss_limit_mb=4096 -max_len=65536 -print_final_stats=1 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
@@ -301,9 +311,14 @@ jobs:
           set -o pipefail # keep cargo's exit code through tee
           # shellcheck disable=SC2086 # $COMPARE holds several arguments
           cargo bench --locked -p pqbox --bench instructions -- $COMPARE | tee "$RUNNER_TEMP/instructions.txt"
+          plain=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/instructions.txt")
+          if ! grep -q 'Instructions:' <<<"$plain"; then
+            echo "::error::no benchmark reported its instructions: nothing was measured"
+            exit 1
+          fi
           # A benchmark Callgrind could not find (no symbols) counts 0 instructions, which never
           # regresses: refuse that instead of passing silently.
-          if sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/instructions.txt" | grep -Eq 'Instructions: +0\|'; then
+          if grep -Eq 'Instructions: +0\|' <<<"$plain"; then
             echo "::error::a benchmark counted 0 instructions: Callgrind did not measure it"
             exit 1
           fi
