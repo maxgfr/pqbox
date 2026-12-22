@@ -60,12 +60,22 @@ tool_sign() { # tool sec in out
     js) $JS sign "$2" "$3" "$4" ;;
   esac
 }
-tool_verify() { # tool pub in sig
+tool_verify() { # tool pub in sig: 0 if valid, 1 with "BAD signature" if not, 2 on any other error
   case "$1" in
-    rust) "$RS" verify --allow-suite "$PQBOX_ALLOW_SUITES" --key "$2" --sig "$4" -i "$3" 2>/dev/null ;;
+    rust) "$RS" verify --allow-suite "$PQBOX_ALLOW_SUITES" --key "$2" --sig "$4" -i "$3" ;;
     py) $PY verify "$2" "$3" "$4" ;;
     js) $JS verify "$2" "$3" "$4" ;;
   esac
+}
+
+# A signature over another message must be refused as such: a tool that fails for another reason
+# checked nothing.
+tool_refuses() { # tool pub in sig
+  local status=0 out
+  out=$(tool_verify "$@" 2>&1) || status=$?
+  if [ "$status" -eq 1 ] && grep -q '^BAD signature' <<<"$out"; then return 0; fi
+  echo "exit $status: ${out:-no output}"
+  return 1
 }
 
 TOOLS=(rust py js)
@@ -85,10 +95,8 @@ for suite in "${SUITES[@]}"; do
       for o in "${TOOLS[@]}"; do
         tool_open "$o" "$WORK/$suite-$g-kem.sec" "$box" "$box.$o"
         cmp -s "$WORK/msg" "$box.$o" || { echo "FAIL $suite: key=$g seal=$s open=$o"; exit 1; }
-        tool_verify "$o" "$WORK/$suite-$g-sig.pub" "$WORK/msg" "$sig" || { echo "FAIL $suite: key=$g sign=$s verify=$o"; exit 1; }
-        if tool_verify "$o" "$WORK/$suite-$g-sig.pub" "$WORK/other" "$sig"; then
-          echo "FAIL $suite: key=$g sign=$s verify=$o accepted a signature over another message"; exit 1
-        fi
+        out=$(tool_verify "$o" "$WORK/$suite-$g-sig.pub" "$WORK/msg" "$sig" 2>&1) || { echo "FAIL $suite: key=$g sign=$s verify=$o: $out"; exit 1; }
+        tool_refuses "$o" "$WORK/$suite-$g-sig.pub" "$WORK/other" "$sig" || { echo "FAIL $suite: key=$g sign=$s verify=$o did not refuse a signature over another message"; exit 1; }
         pass=$((pass + 3))
       done
     done
@@ -110,6 +118,9 @@ password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 salt=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 py_key=$($PY derive-key "$password" "$salt" 1024 2 2 48)
 js_key=$($JS derive-key "$password" "$salt" 1024 2 2 48)
+for key in "$py_key" "$js_key"; do
+  [[ "$key" =~ ^[0-9a-f]{96}$ ]] || { echo "FAIL derive-key: '$key' is not a 48-byte key in hex"; exit 1; }
+done
 [ "$py_key" = "$js_key" ] || { echo "FAIL derive-key: python $py_key, js $js_key"; exit 1; }
 pass=$((pass + 1))
 echo "ok derive-key: python and js match the rust known answer and each other"

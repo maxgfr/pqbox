@@ -294,6 +294,7 @@ jobs:
           { (cd bin && sha256sum -- *); (cd wheels && sha256sum -- *); sha256sum pqbox-*.tgz; } > SHA256SUMS
           cat SHA256SUMS
           [ "$(grep -c ' pqbox-[a-z0-9_]*-[a-z]*-[a-z-]*$' SHA256SUMS)" -eq 4 ]
+          [ "$(grep -c '\.whl$' SHA256SUMS)" -eq 5 ]
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/release
       # semantic-release releases nothing, and exits 0, when the local branch is behind origin.
       - name: Check main is still at the commit being released
@@ -436,14 +437,24 @@ jobs:
           shopt -s nullglob
           wheels=(*.whl) sdists=(*.tar.gz) tarballs=(*.tgz)
           [ -f SHA256SUMS ] || fail "the release of $TAG has no SHA256SUMS"
-          [ "${#wheels[@]}" -ge 1 ] || fail "the release of $TAG has no wheel"
+          # One wheel per target of the wheels job: with one missing, PyPI would get a partial release,
+          # and pip would build from the sdist, or fail, on that platform.
+          for platform in 'macosx_*_x86_64' 'macosx_*_arm64' 'manylinux*_x86_64' 'manylinux*_aarch64' win_amd64; do
+            # shellcheck disable=SC2206 # $platform is a pattern
+            found=("pqbox-$version"-*-$platform.whl)
+            [ "${#found[@]}" -eq 1 ] || fail "the release of $TAG has ${#found[@]} wheels for $platform, expected 1"
+          done
+          [ "${#wheels[@]}" -eq 5 ] || fail "the release of $TAG has ${#wheels[@]} wheels, expected 5: ${wheels[*]}"
           [ "${sdists[*]}" = "pqbox-$version.tar.gz" ] || fail "the release of $TAG has '${sdists[*]}' as sdist, expected pqbox-$version.tar.gz"
           [ "${tarballs[*]}" = "pqbox-$version.tgz" ] || fail "the release of $TAG has '${tarballs[*]}' as npm package, expected pqbox-$version.tgz"
           for f in "${wheels[@]}" "${sdists[@]}" "${tarballs[@]}"; do
             [[ "$f" == "pqbox-$version"[.-]* ]] || fail "$f is not version $version"
             awk -v f="$f" '$2 == f { n = 1 } END { exit !n }' SHA256SUMS || fail "$f is not in SHA256SUMS"
           done
-          sha256sum --check --strict --ignore-missing SHA256SUMS || fail "an asset of $TAG does not match SHA256SUMS"
+          # Every file SHA256SUMS lists for the registries, so a missing one fails too. The CLI binaries
+          # it also lists are for the GitHub release only and are not downloaded.
+          grep -E '\.(whl|tar\.gz|tgz)$' SHA256SUMS > registries.sums || fail "SHA256SUMS lists no package"
+          sha256sum --check --strict registries.sums || fail "an asset of $TAG is missing or does not match SHA256SUMS"
           # Anyone who can edit the release can replace an asset and SHA256SUMS together. Only this
           # workflow on main can attest one.
           for f in "${wheels[@]}" "${sdists[@]}" "${tarballs[@]}"; do
