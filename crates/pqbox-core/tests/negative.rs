@@ -405,6 +405,28 @@ fn ecdsa_high_s_twin_is_rejected() {
     }
 }
 
+/// What README.md and THREAT_MODEL.md say about signature uniqueness: recombining the components of
+/// two signatures of one message gives nothing new when the classical half is deterministic, and a
+/// third valid signature with `pqbox-paranoid` (ML-DSA and SLH-DSA are both randomized).
+#[test]
+fn recombined_signatures() {
+    for suite in Suite::ALL {
+        let sk = sign_key(suite);
+        let [a, b] = [(); 2].map(|()| sk.sign(b"msg", &mut rng()).unwrap());
+        assert_ne!(a, b, "{suite}: ML-DSA signing is hedged");
+        let ml_dsa = if suite == Suite::XWing { 3309 } else { 4627 };
+        let raw = [&a.as_raw()[..ml_dsa], &b.as_raw()[ml_dsa..]].concat();
+        let mixed = sign::Signature::from_raw(suite, &raw).unwrap();
+        sk.public_key().verify(b"msg", &mixed).unwrap();
+        assert_eq!(mixed != a && mixed != b, suite == Suite::Paranoid, "{suite}");
+        assert_eq!(
+            sk.public_key().verify(b"other", &mixed),
+            Err(Error::BadSignature),
+            "{suite}"
+        );
+    }
+}
+
 /// The default policy accepts `pqbox-max` only: every parser and `open` refuse objects of the
 /// other suites with `SuiteNotAllowed`, before looking at the body.
 #[test]

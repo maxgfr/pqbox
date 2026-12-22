@@ -175,8 +175,8 @@ export function sign(secretKey: Uint8Array, message: Uint8Array, options: SuiteO
 
 /**
  * Verifies a composite signature. Returns `false` when any component fails; throws
- * `PqboxError` for malformed input, a suite mismatch or a suite that is not allowed. Signatures
- * are strongly unforgeable: the ECDSA P-384 half must be low-S.
+ * `PqboxError` for malformed input, a suite mismatch or a suite that is not allowed. Always check
+ * the returned value, and never use a signature as a unique identifier (see THREAT_MODEL.md).
  */
 export function verify(
   publicKey: Uint8Array,
@@ -239,6 +239,8 @@ export function decrypt(key: Uint8Array, data: Uint8Array, options: DecryptOptio
  * This is an application framing helper, not an implementation of DTLS or SFrame.
  * Use a separately derived 256-bit key per direction, stream and negotiation;
  * a key must never be reused with a freshly reset frame counter.
+ * The end of a stream is not authenticated: send a final message as a payload if dropped last
+ * frames must be noticed.
  */
 export const FRAME_OVERHEAD = 54; // counter (8), PQB header (6), nonce (24), tag (16)
 export const FRAME_MAX_PAYLOAD = 16 * 1024 * 1024;

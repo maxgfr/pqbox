@@ -308,7 +308,8 @@ Rules:
 - **Pin who may sign.** Verify against a public key the app already trusts for that purpose;
   never against a key that arrives with the signed data.
 - Sign whatever must not be replayed together with a counter, timestamp or nonce inside the
-  `ctx` fields, and check it.
+  `ctx` fields, and check it. Never deduplicate on the signature itself: a message can have more
+  than one valid signature (see [THREAT_MODEL.md](../THREAT_MODEL.md#what-is-not-protected)).
 
 ## Hashes, MACs and key derivation
 
