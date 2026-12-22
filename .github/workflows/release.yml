@@ -27,7 +27,7 @@ name: Release
 # never in the workflow_run that releases: crates.io trusted publishing refuses OIDC tokens of
 # workflow_run jobs. That mode builds and tags nothing. It checks that the tag is on main and has a
 # published GitHub release, then runs the three publish jobs with that release's assets (wheels,
-# sdist and npm tarball, checked against its SHA256SUMS) and, for crates.io, a checkout of the tag.
+# sdist and npm tarball, checked against its SHA256SUMS and their attestations) and, for crates.io, a checkout of the tag.
 # Every publish job skips what the registry already has, so publishing a tag again is safe.
 on:
   workflow_run:
@@ -363,6 +363,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
     runs-on: ubuntu-latest
     permissions:
+      attestations: read
       contents: read
     outputs:
       # Set only once the tag, its GitHub release and the assets are checked.
@@ -401,6 +402,13 @@ jobs:
             awk -v f="$f" '$2 == f { n = 1 } END { exit !n }' SHA256SUMS || fail "$f is not in SHA256SUMS"
           done
           sha256sum --check --strict --ignore-missing SHA256SUMS || fail "an asset of $TAG does not match SHA256SUMS"
+          # Anyone who can edit the release can replace an asset and SHA256SUMS together. Only this
+          # workflow on main can attest one.
+          for f in "${wheels[@]}" "${sdists[@]}" "${tarballs[@]}"; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" ||
+              fail "$f was not built by this workflow on main"
+          done
           mv -- "${wheels[@]}" "${sdists[@]}" ../wheels/
           mv -- "${tarballs[@]}" ../npm/
           echo "publishing $TAG from its GitHub release"
