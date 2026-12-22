@@ -363,7 +363,8 @@ const key = passwordDeriveKey("correct horse battery staple", salt); // 32 bytes
 
 Errors are thrown as `PqboxError` (in Python, raised as `pqbox.PqboxError`, a `ValueError`). They
 carry a stable `code` such as `Decrypt`, `BadSignature`, `SuiteMismatch`, `SuiteNotAllowed` or
-`UnsupportedVersion`.
+`UnsupportedVersion`. Associated data goes in the options, `encrypt(key, data, { aad })`: bytes
+passed in place of an options object throw `InvalidParams` instead of being ignored.
 
 ### CLI
 

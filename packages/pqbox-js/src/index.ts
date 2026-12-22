@@ -3,9 +3,10 @@
  *
  * Every function is synchronous: the WebAssembly module is embedded and instantiated when this
  * module is imported. Binary values are `Uint8Array`s; anything that does not hold bytes (a
- * string, an `ArrayBuffer`) throws a `PqboxError` with code `InvalidParams`. Serialized keys,
- * ciphertexts, signatures and sealed boxes carry pqbox's versioned `PQB` header and are
- * interchangeable with the Rust crate, the Python package and the CLI.
+ * string, an `ArrayBuffer`) throws a `PqboxError` with code `InvalidParams`, and so do bytes passed
+ * in place of an options object. Serialized keys, ciphertexts, signatures and sealed boxes carry
+ * pqbox's versioned `PQB` header and are interchangeable with the Rust crate, the Python package
+ * and the CLI.
  *
  * Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
  * `pqbox-max` objects only, unless other suites are listed in their `allowSuites` option; anything
@@ -96,15 +97,22 @@ function intOption(value: number | undefined, fallback: number, max: number, wha
   return v;
 }
 
+const U32_MAX = 0xffffffff;
+
 const utf8 = new TextEncoder();
 const none = new Uint8Array();
 
-// The internal type of a typed array: unlike `instanceof`, it also recognizes the arrays of
-// another realm (an iframe, a Node.js `vm` context, jsdom), and it cannot be faked.
-const typedArrayTag = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype) as object,
-  Symbol.toStringTag,
-)?.get as (this: unknown) => string | undefined;
+// The internal slots of a typed array: unlike `instanceof`, they also recognize the arrays of
+// another realm (an iframe, a Node.js `vm` context, jsdom), and unlike its properties, which a
+// subclass can redefine, they cannot be faked.
+const typedArraySlot = <T>(name: PropertyKey): ((this: unknown) => T) =>
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype) as object, name)?.get as (
+    this: unknown,
+  ) => T;
+const typedArrayTag = typedArraySlot<string | undefined>(Symbol.toStringTag);
+const typedArrayBuffer = typedArraySlot<ArrayBuffer>("buffer");
+const typedArrayOffset = typedArraySlot<number>("byteOffset");
+const typedArrayLength = typedArraySlot<number>("byteLength");
 
 const isByte = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255;
 
@@ -114,23 +122,37 @@ const isByte = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 
  * key), an `ArrayBuffer` an empty input, a wider typed array its truncated elements.
  *
  * Any other array or array-like object (a wider typed array, `arguments`) is copied into a
- * `Uint8Array` when every element is an integer from 0 to 255: nothing is lost there.
+ * `Uint8Array` when every element is an integer from 0 to 255: nothing is lost there. Each element
+ * is read once, so what is checked is what is used, even when a getter or a `Proxy` answers.
  */
 function bytes(value: Uint8Array, what: string): Uint8Array {
+  const refused = () => new PqboxError("InvalidParams", `invalid parameter: ${what} must be a Uint8Array`);
   const tag = typedArrayTag.call(value);
-  if (tag === "Uint8Array" || tag === "Uint8ClampedArray" || tag === "Int8Array") return value;
-  const length: unknown = typeof value === "object" && value !== null ? value.length : undefined;
-  if (Number.isInteger(length) && (length as number) >= 0) {
-    // Every element is checked before the copy is allocated: an object can claim any length.
-    let n = 0;
-    while (n < (length as number) && isByte(value[n])) n++;
-    if (n === length) {
-      const copy = new Uint8Array(n);
-      for (let i = 0; i < n; i++) copy[i] = value[i]!;
-      return copy;
+  if (tag === "Uint8Array" || tag === "Uint8ClampedArray" || tag === "Int8Array") {
+    // A plain view of the same memory: the glue reads `length`, which a subclass can redefine.
+    try {
+      return new Uint8Array(typedArrayBuffer.call(value), typedArrayOffset.call(value), typedArrayLength.call(value));
+    } catch {
+      throw refused(); // The buffer is detached: it was transferred, and its bytes are gone.
     }
   }
-  throw new PqboxError("InvalidParams", `invalid parameter: ${what} must be a Uint8Array`);
+  const length: unknown = typeof value === "object" && value !== null ? value.length : undefined;
+  // No array is longer than 2^32 - 1, and neither is WebAssembly memory.
+  if (!Number.isInteger(length) || (length as number) < 0 || (length as number) > U32_MAX) throw refused();
+  const n = length as number;
+  // The copy grows with the elements checked: an object can claim any length.
+  let copy = new Uint8Array(Math.min(n, 4096));
+  for (let i = 0; i < n; i++) {
+    const byte: unknown = value[i];
+    if (!isByte(byte)) throw refused();
+    if (i === copy.length) {
+      const bigger = new Uint8Array(Math.min(n, 2 * i));
+      bigger.set(copy);
+      copy = bigger;
+    }
+    copy[i] = byte as number;
+  }
+  return copy;
 }
 
 /** An optional byte input: empty when it is not given. */
@@ -139,15 +161,33 @@ function optionalBytes(value: Uint8Array | null | undefined, what: string): Uint
 }
 
 /**
- * Refuses anything but an options object. Bytes in any form (an array, a view, an `ArrayBuffer`,
- * an array-like object) or a string passed in its place would be ignored, and associated data
- * silently dropped.
+ * Whether bytes were passed where options belong, in any form: a view, an `ArrayBuffer`, an array
+ * or an array-like object of bytes, or what JSON makes of a `Uint8Array` (`{"0":1,"1":2}`) or of a
+ * Node.js `Buffer` (`{"type":"Buffer","data":[1,2]}`).
+ */
+function holdsBytes(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (ArrayBuffer.isView(value) || /^\[object (Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value)))
+    return true;
+  const v = value as { 0?: unknown; type?: unknown };
+  return isByte(v[0]) || (v.type === "Buffer" && "data" in v);
+}
+
+/** Refuses bytes passed in place of the options object: they would be ignored without a word. */
+function notBytes<T extends object>(options: T): T {
+  if (holdsBytes(options)) throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
+  return options;
+}
+
+/**
+ * Refuses anything but an options object, where an ignored value changes the result: associated
+ * data silently dropped, or a key of the default length.
  */
 function optionsObject<T extends object>(options: T): T {
   if (Object.prototype.toString.call(options) !== "[object Object]" || 0 in options) {
     throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
   }
-  return options;
+  return notBytes(options);
 }
 
 /**
@@ -174,11 +214,12 @@ export interface SuiteOptions {
 }
 
 function allowed(options: SuiteOptions): string[] {
-  const list = options.allowSuites ?? [];
-  if (!Array.isArray(list) || !list.every((s) => typeof s === "string")) {
+  const list = notBytes(options).allowSuites ?? [];
+  const names = Array.isArray(list) ? [...(list as string[])] : [undefined];
+  if (!names.every((s) => typeof s === "string")) {
     throw new PqboxError("InvalidParams", "invalid parameter: allowSuites must be an array of suite names");
   }
-  return [...list];
+  return names;
 }
 
 /** A key pair: both halves serialized with the `PQB` header. */
@@ -465,8 +506,6 @@ export function hash(data: Uint8Array, algorithm: HashAlgorithm = "sha256"): Uin
  */
 export const PASSWORD_LIMITS = Object.freeze({ maxMCost: 262144, maxTCost: 10, maxPCost: 8 });
 
-const U32_MAX = 0xffffffff;
-
 /** Argon2id costs. Defaults: 64 MiB, 3 passes, 1 lane; at most 256 MiB, 10 passes, 8 lanes. */
 export interface PasswordHashOptions {
   /** Memory in KiB. */
@@ -477,6 +516,7 @@ export interface PasswordHashOptions {
 
 /** Hashes a password with Argon2id; returns a PHC string. Strings are UTF-8 encoded. */
 export function passwordHash(password: string | Uint8Array, options: PasswordHashOptions = {}): string {
+  notBytes(options);
   const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
   const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
   const p = intOption(options.pCost, 1, U32_MAX, "Argon2 p_cost out of range");
@@ -528,6 +568,7 @@ export function passwordDeriveKey(
   salt: Uint8Array,
   options: PasswordDeriveKeyOptions = {},
 ): Uint8Array {
+  optionsObject(options);
   const length = intOption(options.length, 32, PASSWORD_MAX_KEY_LENGTH, "derived key length out of range");
   const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
   const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
