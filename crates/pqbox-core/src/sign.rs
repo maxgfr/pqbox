@@ -9,7 +9,7 @@
 //! | `pqbox-hqc` | ML-DSA-87 + ECDSA P-384 (SHA-384) | `pqbox/v1/hqc/COMPSIG-MLDSA87-ECDSA-P384-SHA512` |
 //!
 //! The construction follows the IETF composite ML-DSA draft
-//! (draft-ietf-lamps-pq-composite-sigs-19, section 3.2):
+//! (RFC 10073, section 3.2, unchanged from draft-ietf-lamps-pq-composite-sigs-19):
 //!
 //! ```text
 //! ctx = "pqbox/v1/sig" || SHA3-256(serialized public key)
@@ -27,13 +27,13 @@
 //! - the ECDSA `s` must be in the lower half of the group order (signing normalizes it, and
 //!   verification refuses the high-`s` twin), and Ed25519 is verified strictly.
 //!
-//! Composite signatures are strongly unforgeable (SUF-CMA): besides being unable to sign a new
-//! message, an attacker cannot turn a valid signature into a second valid signature of the same
-//! message. A composite signature is only as non-malleable as its most malleable component, so
-//! every component is held to a unique valid encoding: ML-DSA (FIPS 204) and SLH-DSA
-//! (FIPS 205) are designed to be strongly unforgeable, Ed25519 is verified with
-//! `verify_strict` (canonical `S`, no small-order points), and ECDSA, which is malleable through
-//! `s -> n - s`, is restricted to low-`s` signatures.
+//! A signature must not be used as a unique identifier. The known ways to rewrite a component are
+//! closed: Ed25519 is verified with `verify_strict` (canonical `S`, no small-order points), and
+//! ECDSA, which is malleable through `s -> n - s`, is restricted to low-`s` signatures. That does
+//! not make the composite strongly unforgeable (RFC 10073, section 9.2.2): whoever breaks one
+//! component can replace it alone, and two `pqbox-paranoid` signatures of one message, whose ML-DSA
+//! and SLH-DSA halves are both randomized, can be recombined into a third. The other suites have a
+//! deterministic classical half, so recombining two of their signatures gives nothing new.
 //!
 //! Wire format (version 2), after the six-byte header:
 //!
@@ -411,8 +411,7 @@ pub(crate) fn mldsa_public_key<P: MlDsaParams>(sk: &MlSigningKey<P>) -> Vec<u8> 
 
 /// ECDSA P-384 (SHA-384) verification as the composite signatures run it: a fixed 96-byte
 /// `r || s` signature whose `s` is in the lower half of the group order. ECDSA itself accepts
-/// both `(r, s)` and `(r, n - s)`; refusing the high-`s` twin makes the signature non-malleable,
-/// which the composite needs to be strongly unforgeable.
+/// both `(r, s)` and `(r, n - s)`; refusing the high-`s` twin makes the signature non-malleable.
 #[cfg(feature = "suite-max")]
 pub(crate) fn ecdsa_p384_verify(vk: &p384::ecdsa::VerifyingKey, message: &[u8], signature: &[u8]) -> bool {
     p384::ecdsa::Signature::from_slice(signature).is_ok_and(|s| s.normalize_s() == s && vk.verify(message, &s).is_ok())

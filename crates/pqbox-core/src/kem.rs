@@ -5,7 +5,7 @@
 //! | `xwing` (compat) | X-Wing: ML-KEM-768 + X25519 (`x-wing` crate) | X-Wing's own (IETF draft) |
 //! | `pqbox-max` (default) | ML-KEM-1024 (`libcrux-ml-kem`, portable) + ECDH P-384 (`p384`) | `SHA3-256(ss_mlkem ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ "pqbox/v1/kem-max")` |
 //! | `pqbox-paranoid` | ML-KEM-1024 + Classic McEliece 8192128 (`classic-mceliece-rust`) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_mceliece ‖ ss_p384 ‖ ct_p384 ‖ pk_p384 ‖ SHA3-256(ct_mlkem) ‖ SHA3-256(ct_mceliece) ‖ "pqbox/v1/kem-paranoid")` |
-//! | `pqbox-hqc` (experimental) | ML-KEM-1024 + HQC-256 (`hqc-kem` 0.1.0-rc.0) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_hqc ‖ ss_p384 ‖ SHA3-256(raw_pk) ‖ SHA3-256(raw_ct) ‖ "pqbox/v1/kem-hqc")` |
+//! | `pqbox-hqc` (experimental) | ML-KEM-1024 + HQC-256 (`hqc-kem` 0.1.0-rc.3) + ECDH P-384 | `SHA3-256(ss_mlkem ‖ ss_hqc ‖ ss_p384 ‖ SHA3-256(raw_pk) ‖ SHA3-256(raw_ct) ‖ "pqbox/v1/kem-hqc")` |
 //!
 //! The custom pqbox combiners are modeled on X-Wing but are not
 //! IETF-standardized. No post-quantum algorithm is implemented here: only the combiners.

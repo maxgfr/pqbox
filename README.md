@@ -55,7 +55,7 @@ before wasm-bindgen). The other suites and Argon2id have cargo features too, on 
 
 **The `suite-hqc` feature.** HQC was [selected by NIST in 2025](https://csrc.nist.gov/news/2025/hqc-announced-as-a-4th-round-selection) as a second, code-based KEM
 family. The RustCrypto implementation is still a release candidate
-([hqc-kem 0.1.0-rc.0](https://crates.io/crates/hqc-kem/0.1.0-rc.0)), tied to the draft and its
+([hqc-kem 0.1.0-rc.3](https://crates.io/crates/hqc-kem/0.1.0-rc.3)), tied to the draft and its
 reference implementation. We expose it for evaluation only, under its own suite id `0x04`.
 Enable it in Rust or the CLI with `--features suite-hqc`; Python wheels and npm builds include
 it, but reading its objects requires explicit permission even there. The signing algorithms
@@ -111,18 +111,28 @@ pqbox-hqc:      ss = SHA3-256(ss_mlkem ‖ ss_hqc ‖ ss_p384 ‖ SHA3-256(raw_p
                               ‖ SHA3-256(raw_ct) ‖ "pqbox/v1/kem-hqc")
 ```
 
-Signatures follow the IETF composite ML-DSA draft (draft-ietf-lamps-pq-composite-sigs-19): the
+Signatures follow IETF composite ML-DSA
+([RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html), formerly
+draft-ietf-lamps-pq-composite-sigs, whose last version, -19, has the same construction): the
 message representative is `"CompositeAlgorithmSignatures2025" ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)`,
-using the draft's labels for `xwing` and `pqbox-max` and distinct pqbox-specific labels for
+using the RFC's labels for `xwing` and `pqbox-max` and distinct pqbox-specific labels for
 `pqbox-paranoid` and `pqbox-hqc`. The deviations are documented in [`sign.rs`](crates/pqbox-core/src/sign.rs):
 pqbox's own encodings instead of ASN.1, a fixed-length low-`s` ECDSA `r‖s`, and the signer's key
 fingerprint bound in `ctx`.
 
-Composite signatures are **strongly unforgeable** (SUF-CMA): nobody can produce a second valid
-signature of a message that was signed, not just a signature of a new message. Every component
-has a single valid encoding per signing operation: ML-DSA and SLH-DSA are designed to be strongly
-unforgeable, Ed25519 is verified strictly, and the ECDSA `s` must be in the lower half of the group
-order (signing normalizes it; the malleable `n - s` twin is refused).
+**Do not use a signature as a unique identifier.** Nobody can sign a new message without the secret
+key, and the known ways to rewrite one component are closed: Ed25519 is verified strictly, and the
+ECDSA `s` must be in the lower half of the group order (signing normalizes it; the `n - s` twin is
+refused). But a *second* valid signature of a message that was already signed is not always out of
+reach ([RFC 10073, section 9.2.2](https://www.rfc-editor.org/rfc/rfc10073.html#section-9.2.2)):
+
+- whoever breaks one component, such as a quantum computer for the classical one, can replace that
+  component alone;
+- in `pqbox-paranoid`, ML-DSA and SLH-DSA are both randomized, so two signatures of the same message
+  can be recombined into a third. `pqbox-max`, `xwing` and `pqbox-hqc` have a deterministic classical
+  half, so recombining two pqbox signatures gives one of the two back.
+
+To deduplicate or detect replays, use an identifier or a counter inside the signed message.
 
 ## Algorithms
 
@@ -131,7 +141,7 @@ order (signing normalizes it; the malleable `n - s` twin is refused).
 | KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.12 (portable build, SIMD code not compiled) |
 | KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.4 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
-| KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.0 |
+| KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.3 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
 | KEM (classical half) | ECDH P-384, X25519 | `p384` 0.14.0, `x25519-dalek` 3.0.0 (both with fiat-crypto field arithmetic) |
 | Signature | ML-DSA-65 / ML-DSA-87 (FIPS 204) | `ml-dsa` 0.1.2 |
@@ -449,7 +459,7 @@ its deterministic expansion is pinned to the draft backend. The body layouts are
   16 bytes (`generate_salt` makes one; store it, and the costs, next to the data) and derives 16
   to 64 bytes, 32 by default. The costs default to 64 MiB, 3 passes and 1 lane, and are held to
   the same limits as verification, with the same opt-in to raise them. Choose the highest memory
-  cost your slowest target can afford (RFC 9106 suggests 64 MiB with 3 passes when 2 GiB is too
+  cost your slowest target can afford (RFC 9106 suggests 64 MiB with 3 passes and 4 lanes when 2 GiB is too
   much), and never lower the costs of existing data. There is no context input: keep keys for
   different purposes apart with distinct salts, or derive one key and expand it with HKDF-SHA-256
   using one `info` label per purpose.

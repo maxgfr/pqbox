@@ -71,7 +71,10 @@ stream. They apply the existing XChaCha20-Poly1305 AEAD with a random nonce,
 a length-delimited session/domain context and an authenticated 64-bit counter.
 For reliable ordered channels use `reception: "ordered"`; for encoded media
 that can lose or reorder frames use `reception: "window128"`. The receiver
-advances only after authentication and rejects repeated frames. No fallback
+advances only after authentication and rejects repeated frames. The end of a
+stream is not authenticated: whoever controls the transport can drop the last
+frames unnoticed, so send an explicit final message as a payload when
+completeness matters. No fallback
 to an unprotected frame or different AEAD algorithm is supported.
 
 Derive separate keys from a high-entropy secret for each direction, distinct
