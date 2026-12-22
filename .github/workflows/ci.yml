@@ -234,6 +234,8 @@ jobs:
         env:
           FUZZ_TARGET: x86_64-unknown-linux-gnu
         run: |
+          # Fuzz the versions pqbox ships: Dependabot updates the root lockfile only.
+          cp ../../../Cargo.lock Cargo.lock
           for t in $(cargo +nightly fuzz list); do
             cargo +nightly fuzz build -O --target "$FUZZ_TARGET" "$t"
             cargo +nightly fuzz run -O --target "$FUZZ_TARGET" "$t" -- -max_total_time=60 -rss_limit_mb=4096 -max_len=65536
