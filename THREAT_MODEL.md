@@ -329,7 +329,8 @@ For everything else, use `pqbox-max`.
   up to the application. The CLI writes secret keys and decrypted plaintext (`open -o`) with mode 0600: each goes to a
   new temporary file in the target directory, created with mode 0600, flushed to disk and then
   renamed over the target, so it never exists with wider permissions, even when it replaces a
-  world-readable file. The rest is up to you.
+  world-readable file. It refuses an output that is one of the files it reads, and `keygen --force`
+  keeps the old pair if it cannot write the new one. The rest is up to you.
 - **AES-256-GCM nonces.** `encrypt` draws a random 96-bit nonce for AES-256-GCM: past about 2^32
   messages under one key, the chance of a nonce collision (which leaks the XOR of two plaintexts
   and the authentication key) exceeds NIST's 2^-32 bound. Rotate AES-GCM keys before that, or use

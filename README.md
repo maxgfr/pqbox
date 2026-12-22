@@ -396,10 +396,16 @@ into the binary (the `xwing` and `pqbox-max` entries of
 Keys, boxes and signatures are base64 text by default, or raw bytes with `--raw`. Both forms are
 accepted as input.
 
-Secret keys and decrypted plaintext written to a file get mode 0600 on Unix. Every file is written
-atomically (a temporary file in the same directory, flushed, then renamed into place), so
-`keygen --force` or `open -o` over an existing world-readable file never leaves the secret readable
-by others.
+Secret keys and decrypted plaintext written to a file get mode 0600 on Unix, whatever the umask.
+Every file is written atomically (a temporary file in the same directory, flushed, then renamed into
+place), so `keygen --force` or `open -o` over an existing world-readable file never leaves the secret
+readable by others.
+
+An output replaces an existing file without asking, except a file the command reads: `seal`, `open`
+and `sign` refuse (exit 2, nothing written) an output that is their key or their input under any
+name, so `pqbox sign --key k.sec -i msg -o k.sec` cannot destroy the key. `keygen` refuses existing
+files unless `--force` is given, and then replaces the pair as a whole: if either file cannot be
+written, the old pair stays in place.
 
 ## Wire format
 
