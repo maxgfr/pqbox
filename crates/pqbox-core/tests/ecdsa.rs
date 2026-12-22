@@ -15,7 +15,9 @@ use pqbox::{Suite, hazmat, sign};
 use rand_core::Rng as _;
 use sha3::{Digest, Sha3_256};
 
-/// SHA3-256 of the 64 signatures below, made by pqbox 1.4.1 with `ecdsa` 0.17.0.
+/// SHA3-256 of the 64 signatures below, made by pqbox 1.4.1 with `ecdsa` 0.17.0. The npm package
+/// `pqbox@1.4.1`, as published, gives the same value when `crypto.getRandomValues` returns the bytes
+/// of `DetRng`.
 const SIGNATURES_OF_0_17_0: &str = "c947f4749b78b4979611b4a7e6b0411d09a2a40e7d56067524c2a6c42ba746f4";
 
 fn hex(s: &str) -> Vec<u8> {
