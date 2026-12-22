@@ -22,7 +22,8 @@ runs semantic-release over the conventional commits since the last `v*` tag. Any
 
 A run releases only the commit CI passed on, and only while `main` is still at it. If `main` moves
 during the run, it fails before tagging and publishes nothing; re-running it would not help, as the
-CI run of the new `main` head starts the next release.
+CI run of the new `main` head starts the next release. A merge made with `GITHUB_TOKEN` (Dependabot,
+the upstream watch report) starts no CI run by itself, so the failed run starts one if there is none.
 
 No registry token is stored in the repository. Each registry trusts this workflow through
 **trusted publishing**: the publish job presents its GitHub OIDC identity (repository, workflow
@@ -176,8 +177,9 @@ reads them.
 
 ## Manual release
 
-**Actions → Release → Run workflow** on `main` runs the same pipeline (it still needs commits
-that call for a release).
+**Actions → Release → Run workflow** on `main`, with both inputs empty, runs the same pipeline (it
+still needs commits that call for a release). It takes the head of `main` without checking that CI
+passed on it: look first.
 
 ## Publish an existing release
 
@@ -222,6 +224,6 @@ changes version numbers of a commit that passed CI), and fast-forwards `main` to
 
 A merge made with `GITHUB_TOKEN` starts no workflow, so by default
 [`dependabot-post-merge.yml`](.github/workflows/dependabot-post-merge.yml) waits for the merge and
-starts CI on `main` itself; Release follows that CI run as usual. To have the merge push trigger
+starts CI on `main` itself, and the last job of that run starts Release. To have the merge push trigger
 CI directly instead, store a GitHub App or fine-grained token (contents and pull requests: write)
 as the Dependabot secret `DEPENDABOT_AUTOMERGE_TOKEN`.

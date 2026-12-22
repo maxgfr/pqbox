@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   # Started on main by dependabot-post-merge.yml after a Dependabot auto-merge, whose push starts
-  # no workflow on its own.
+  # no workflow on its own, and by release.yml when such a merge moved main during a release.
   workflow_dispatch:
 
 permissions:
@@ -297,3 +297,24 @@ jobs:
             echo "::error::a benchmark counted 0 instructions: Callgrind did not measure it"
             exit 1
           fi
+
+  release:
+    name: Start Release after a bot merge
+    # A run that GITHUB_TOKEN started (dependabot-post-merge.yml, release.yml) fires no workflow_run
+    # event when it completes, so release.yml never sees it. workflow_dispatch is the exception GitHub
+    # makes, so this job starts Release itself. Runs started by a push or by a person still fire
+    # workflow_run.
+    needs: [integration-policy, rust, features, deny, audit, js, python, interop, fuzz]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # Release takes the commit this run tested and fails if main is at another one, however late
+      # main moved. It then makes sure that the new head has a CI run of its own.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f sha="$GITHUB_SHA"

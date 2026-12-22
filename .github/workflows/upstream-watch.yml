@@ -12,7 +12,8 @@ name: Upstream watch
 # (action_required), so its required checks would never report: this workflow approves the CI
 # run of the pull request's head commit. Running CI by workflow_dispatch instead does not help:
 # those checks land on the commit but are not counted for the pull request. The merge made with
-# GITHUB_TOKEN starts no workflow on main, which suits a report: a chore commit releases nothing.
+# GITHUB_TOKEN starts no workflow on main, which suits a report: a chore commit releases nothing. If
+# it moved main during a release, release.yml starts CI on the new head itself.
 # Needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings.
 on:
   schedule:

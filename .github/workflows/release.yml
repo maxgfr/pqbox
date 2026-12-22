@@ -19,11 +19,15 @@ name: Release
 # setup is in RELEASING.md. semantic-release and its plugins are installed with `npm ci`
 # from scripts/release/package-lock.json, so every transitive dependency is pinned by hash.
 # CI runs from a push to main, or from a workflow_dispatch on main (dependabot-post-merge.yml starts
-# one after a Dependabot auto-merge, whose push starts no workflow).
+# one after a Dependabot auto-merge, whose push starts no workflow). The end of a CI run started that
+# way starts no workflow either, so its last job starts this one with a workflow_dispatch and the
+# commit it tested (the sha input).
 # A run releases only the commit CI passed on, and only while main is still at it: if main moved,
-# the run fails before tagging (the CI run of the new main head releases it). The publish run is
-# started only once the release job has checked that the tag and the GitHub release exist.
-# Publishing happens only in publish-only mode (a workflow_dispatch with publish_tag, e.g. v1.0.0),
+# the run fails before tagging and the CI run of the new main head releases it. Merges made with
+# GITHUB_TOKEN (Dependabot, the upstream watch report) start no CI run, so the retest job starts one
+# when there is none. The publish run is started only once the release job has checked that the tag
+# and the GitHub release exist.
+# Publishing happens only in publish-only mode (a workflow_dispatch with publish_tag, e.g. v1.4.1),
 # never in the workflow_run that releases: crates.io trusted publishing refuses OIDC tokens of
 # workflow_run jobs. That mode builds and tags nothing. It checks that the tag is on main and has a
 # published GitHub release, then runs the three publish jobs with that release's assets (wheels,
@@ -41,6 +45,11 @@ on:
         type: string
         required: false
         default: ''
+      sha:
+        description: Only release this commit of main, which CI passed on (set by ci.yml). The run fails if main is at another commit.
+        type: string
+        required: false
+        default: ''
 
 # Nothing by default: every job asks for the permissions it needs.
 permissions: {}
@@ -55,8 +64,9 @@ env:
   WASM_BINDGEN: 0.2.128
   MATURIN: v1.16.0
   SEMANTIC_RELEASE: scripts/release/node_modules/.bin/semantic-release
-  # The commit CI passed on: every build job checks it out and stamps the version into it.
-  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  # The commit CI passed on: every build job checks it out and stamps the version into it. Without
+  # the sha input, a run started by hand takes the head of main as it is.
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
 
 jobs:
   version:
@@ -75,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
       # semantic-release releases nothing, and exits 0, when the local branch is behind origin.
@@ -83,7 +93,7 @@ jobs:
         run: |
           main=$(git ls-remote origin refs/heads/main | cut -f1)
           if [ "$main" != "$RELEASE_SHA" ]; then
-            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: let the CI run of the new main head start Release, or run Release on main (workflow_dispatch)."
+            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: the CI run of the new main head starts Release (the retest job starts that CI run if nothing did)."
             exit 1
           fi
       # semantic-release 26 needs Node 26.13 or later.
@@ -120,7 +130,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
       # Stamps the version into Cargo.toml, so `pqbox --version` reports the tag.
       - run: scripts/set-version.sh "$VERSION"
@@ -166,7 +176,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
       - run: scripts/set-version.sh "${{ needs.version.outputs.version }}"
         shell: bash
@@ -192,7 +202,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
       - run: scripts/set-version.sh "${{ needs.version.outputs.version }}"
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
@@ -219,7 +229,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
       - run: ../../scripts/set-version.sh "${{ needs.version.outputs.version }}"
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
@@ -256,7 +266,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
       # semantic-release 26 needs Node 26.13 or later.
@@ -289,7 +299,7 @@ jobs:
         run: |
           main=$(git ls-remote origin refs/heads/main | cut -f1)
           if [ "$main" != "$RELEASE_SHA" ]; then
-            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: let the CI run of the new main head start Release, or run Release on main (workflow_dispatch)."
+            echo "::error::main moved to ${main:-nothing} since CI passed on $RELEASE_SHA, so this run cannot release it and publishes nothing. Re-running it does not help: the CI run of the new main head starts Release (the retest job starts that CI run if nothing did)."
             exit 1
           fi
       # Signed SLSA build provenance for every release asset, stored by GitHub and checked with
@@ -338,6 +348,37 @@ jobs:
             fail "$tag differs from what was built ($RELEASE_SHA with version $VERSION)"
           echo "released $tag at $head"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # When main moved during the run, the commit is not released: the new head has to pass CI first. A
+  # push by a person starts that CI run, a merge made with GITHUB_TOKEN does not. A CI run started
+  # here ends by starting Release (the last job of ci.yml).
+  retest:
+    name: Run CI on the new head of main
+    needs: [version, cli, wheels, sdist, npm-pack, release]
+    if: failure() && inputs.publish_tag == ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Leaves time for the CI run of a push to appear.
+          sleep 30
+          read -r main title < <(gh api "repos/$GITHUB_REPOSITORY/commits/main" \
+            --jq '"\(.sha) \(.commit.message | split("\n")[0])"')
+          if [ "$main" = "$RELEASE_SHA" ]; then
+            echo "main is still at $RELEASE_SHA: the run failed for another reason"
+          elif [[ "$title" == "chore(release): "* ]]; then
+            echo "main is at a version bump ($main): nothing to test"
+          elif [ "$(gh run list --workflow ci.yml --commit "$main" --json event --jq length)" -gt 0 ]; then
+            echo "CI already ran, or is running, for $main"
+          else
+            gh workflow run ci.yml --ref main
+            echo "::notice::main moved to $main, which had no CI run: started one"
+          fi
 
   # Starts the publish run for the new tag. A workflow_dispatch made with GITHUB_TOKEN does start a
   # run (the documented exception), and it runs on main, the only branch the environments allow.

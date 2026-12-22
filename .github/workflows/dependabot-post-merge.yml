@@ -4,8 +4,8 @@ name: Dependabot post-merge CI
 # DEPENDABOT_AUTOMERGE_TOKEN secret is set) merges as github-actions, and GitHub starts no
 # workflow for that push: main would get neither CI nor Release. When CI passes on a Dependabot
 # pull request, this waits for the auto-merge, and if no CI run started for the merge commit, it
-# starts CI on main by hand (workflow_dispatch is the one event GITHUB_TOKEN may trigger). Release
-# then follows that CI run as it follows a push.
+# starts CI on main by hand (workflow_dispatch is the one event GITHUB_TOKEN may trigger). The last
+# job of that CI run then starts Release.
 on:
   workflow_run:
     workflows: [CI]
