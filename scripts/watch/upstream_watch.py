@@ -49,6 +49,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "pqbox-upstream-watch (github.com/maxgfr/pqbox)"
 REPORT_TITLE = "Upstream watch report"
+UNCHECKED = "Not checked this time"
 REPORT_PATH = "docs/UPSTREAM_WATCH.md"
 BRANCH = "upstream-watch/report"
 PR_TITLE = "chore(watch): update the upstream watch report"
@@ -428,6 +429,11 @@ def state_of(text: str) -> dict | None:
         return None
 
 
+def outdated(text: str, report: Report) -> bool:
+    """Whether a report still says that sources did not answer, now that they all have."""
+    return not report.unchecked and UNCHECKED in text
+
+
 def render(report: Report, new_keys: set[str], repo: str) -> str:
     today = dt.date.today().isoformat()
     head = [
@@ -446,7 +452,7 @@ def render(report: Report, new_keys: set[str], repo: str) -> str:
     else:
         head.append("None.")
     if report.unchecked:
-        head += ["", "Not checked this time, so the alerts that depend on it are those of the previous report:", ""]
+        head += ["", f"{UNCHECKED}, so the alerts that depend on it are those of the previous report:", ""]
         head += [f"- {text}" for text in report.unchecked]
     state = json.dumps(report_state(report), sort_keys=True)
     return "\n".join(head) + "\n\n" + "\n\n".join(report.sections) + f"\n\n<!-- upstream-watch-state: {state} -->\n"
@@ -454,7 +460,7 @@ def render(report: Report, new_keys: set[str], repo: str) -> str:
 
 def pr_body(new_alerts: list[Alert], gone: list[str], count: int, unchecked: list[str]) -> str:
     lines = [
-        f"The daily upstream watch found a change in its alerts and rewrites `{REPORT_PATH}` "
+        f"The daily upstream watch rewrites `{REPORT_PATH}` "
         f"({count} alerts in all). Auto-merge is on: this pull request merges once CI passes.",
         "",
     ]
@@ -462,8 +468,10 @@ def pr_body(new_alerts: list[Alert], gone: list[str], count: int, unchecked: lis
         lines += ["New alerts:", ""] + [f"- {a.text}" for a in new_alerts] + [""]
     if gone:
         lines += ["Alerts gone since the last report:", ""] + [f"- `{k}`" for k in gone] + [""]
+    if not (new_alerts or gone or unchecked):
+        lines += ["The alerts are the same: the rest of the report is brought up to date.", ""]
     if unchecked:
-        lines += ["Not checked this time:", ""] + [f"- {text}" for text in unchecked] + [""]
+        lines += [f"{UNCHECKED}:", ""] + [f"- {text}" for text in unchecked] + [""]
     return "\n".join(lines)
 
 
@@ -558,17 +566,24 @@ def main() -> int:
 
     # The report committed on main (the workflow's checkout) is the reference.
     report_file = ROOT / REPORT_PATH
-    state = state_of(report_file.read_text(encoding="utf-8")) if report_file.exists() else None
+    on_main = report_file.read_text(encoding="utf-8") if report_file.exists() else ""
+    state = state_of(on_main)
     previous_alerts = set(state.get("alerts", [])) if state else set()
     # The first run records the HQC crates that exist; later runs flag the ones that appear.
     previous_hqc = state.get("hqc") if state else None
+
+    # An open pull request holds the alerts found since: an outage does not settle them either.
+    pr = gh.open_pr() if gh else None
+    proposed = gh.file_on_branch(REPORT_PATH)[1] if pr else ""
+    proposed_state = state_of(proposed) or {}
+    pending = set(proposed_state.get("alerts", []))
 
     report = Report()
     cio = CratesIo()
     check_advisories(report)
     check_pinned(report, cio)
     check_candidates(report, cio, previous_hqc)
-    report.keep(previous_alerts)
+    report.keep(previous_alerts | pending)
     for text in report.unchecked:
         print(f"::error::not checked: {text}", file=sys.stderr)
     status = 1 if report.unchecked else 0
@@ -576,7 +591,7 @@ def main() -> int:
     new_alerts = [a for a in report.alerts if a.key not in previous_alerts]
     gone = sorted(previous_alerts - {a.key for a in report.alerts})
     body = render(report, {a.key for a in new_alerts}, args.repo)
-    changed = state != report_state(report)
+    changed = state != report_state(report) or outdated(on_main, report)
 
     if gh is None:
         print(body, end="")
@@ -588,7 +603,6 @@ def main() -> int:
         return status
 
     set_output("pr", "")
-    pr = gh.open_pr()
     if not changed:
         print(f"the alerts match {REPORT_PATH} on main: no pull request")
         # An open one may hold an alert that could not be checked again.
@@ -598,8 +612,11 @@ def main() -> int:
         return status
 
     # An open pull request that already proposes these alerts is left alone, so that CI does not
-    # run again every day for download counts alone.
-    if pr and state_of(gh.file_on_branch(REPORT_PATH)[1]) == report_state(report):
+    # run again every day for download counts alone. During an outage the alerts alone are compared:
+    # the known HQC crates are then those of main.
+    now = report_state(report)
+    same = pending == set(now["alerts"]) if report.unchecked else proposed_state == now and not outdated(proposed, report)
+    if pr and same:
         print(f"#{pr['number']} already proposes these alerts")
         set_output("pr", str(pr["number"]))
         return status

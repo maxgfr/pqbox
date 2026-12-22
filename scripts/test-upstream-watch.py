@@ -28,6 +28,7 @@ class FakeGitHub:
     """Records the calls that change something; `pr` is the open report pull request."""
 
     pr = None
+    text = ""  # the report on its branch
 
     def __init__(self, *_args):
         type(self).calls = []
@@ -36,7 +37,7 @@ class FakeGitHub:
         return self.pr
 
     def file_on_branch(self, _path):
-        return None, ""
+        return ("sha", self.text) if self.text else (None, "")
 
     def call(self, method, path, body=None):
         self.calls.append((method, path, body))
@@ -63,7 +64,7 @@ class WatchTests(unittest.TestCase):
         self.missing: set[str] = set()  # answered with 404
         self.down: dict[str, Exception] = {}  # crate name, "search" or "*": how the request fails
         self.audit = json.dumps({"vulnerabilities": {"list": [ADVISORY]}, "warnings": {}})
-        FakeGitHub.pr = None
+        FakeGitHub.pr, FakeGitHub.text = None, ""
 
     def urlopen(self, request, timeout):
         del timeout
@@ -211,6 +212,51 @@ class WatchTests(unittest.TestCase):
         body = next(c[2]["body"] for c in FakeGitHub.calls if c[:2] == ("POST", "/pulls"))
         self.assertIn("`p384`: 9.0.0 is out", body)
         self.assertIn("HQC: the crates.io search failed.", body)
+
+    def committed(self):
+        return next(c[2] for c in FakeGitHub.calls if c[0] == "commit_file")
+
+    def test_an_outage_keeps_the_alerts_of_an_open_pull_request(self):
+        self.record()
+        self.hqc.append("shiny-hqc")
+        self.publish()
+        FakeGitHub.pr, FakeGitHub.text = {"number": 3}, self.committed()
+        self.assertIn('"new:HQC:shiny-hqc"', FakeGitHub.text)
+        # The search fails, and nothing else changes: the pull request is left alone.
+        self.down = {"search": TimeoutError("timed out")}
+        code, _, output = self.publish()
+        self.assertEqual((code, FakeGitHub.calls, output), (1, [], "pr=3"))
+        # Something else changes: the pull request is rewritten with both alerts.
+        self.versions["p384"] = "9.0.0"
+        self.publish()
+        alerts = watch.state_of(self.committed())["alerts"]
+        self.assertIn("new:HQC:shiny-hqc", alerts)
+        self.assertIn("update:p384:9.0.0", alerts)
+        # Merged as it is, it announces nothing twice once the search answers.
+        self.report.write_text(self.committed())
+        FakeGitHub.pr, FakeGitHub.text = None, ""
+        self.down = {}
+        self.assertIn("0 new and 0 gone", self.dry_run()[3])
+
+    def test_a_report_of_an_outage_is_refreshed_once_every_source_answers(self):
+        state = self.record()
+        healthy = self.dry_run()[2]
+        self.down = {"search": TimeoutError("timed out")}
+        stale = self.dry_run()[2]
+        self.assertEqual(watch.state_of(stale), state)
+        self.report.write_text(stale)
+        # Still down: nothing new to say.
+        self.assertEqual((self.publish()[0], FakeGitHub.calls), (1, []))
+        self.down = {}
+        code, _, output = self.publish()
+        self.assertEqual((code, output), (0, "pr=7"))
+        self.assertEqual(self.committed(), healthy)
+        # An open pull request that says the same outdated thing is rewritten too, once.
+        FakeGitHub.pr, FakeGitHub.text = {"number": 3}, stale
+        self.publish()
+        self.assertEqual(self.committed(), healthy)
+        FakeGitHub.text = healthy
+        self.assertEqual((self.publish()[2], FakeGitHub.calls), ("pr=3", []))
 
 
 if __name__ == "__main__":
