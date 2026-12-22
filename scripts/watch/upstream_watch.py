@@ -17,6 +17,9 @@
    enables auto-merge on it and approves its CI run. When the alerts match main's again, an
    open report pull request is closed. Download counts change every day: they alone never open
    a pull request.
+6. A source that does not answer (crates.io, cargo audit, cargo deny) is not a change: the alerts it
+   gave in main's report and the HQC crates known there are kept, the report lists what was not
+   checked, and the exit code is 1.
 
 Usage:
   scripts/watch/upstream_watch.py --dry-run     # print the report, touch no file or pull request
@@ -28,6 +31,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -96,11 +100,16 @@ class Crate:
     name: str
     found: bool = False
     error: str = ""
+    outage: bool = False  # crates.io did not answer: nothing is known, unlike a crate that is not there
     recent_downloads: int = 0
     repository: str = ""
     newest_stable: Version | None = None
     newest_pre: Version | None = None
     last_release: dt.datetime | None = None
+
+
+# What a request raises when the server does not answer, or answers something unexpected.
+OUTAGES = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 
 class CratesIo:
@@ -126,10 +135,10 @@ class CratesIo:
         try:
             data = self.get_json(f"crates/{urllib.parse.quote(name)}")
             info.found = True
-            meta = data.get("crate", {})
+            meta = data["crate"]
             info.recent_downloads = int(meta.get("recent_downloads") or 0)
             info.repository = meta.get("repository") or ""
-            for v in data.get("versions", []):
+            for v in data["versions"]:
                 if v.get("yanked"):
                     continue
                 ver = Version.parse(v.get("num", ""))
@@ -145,19 +154,20 @@ class CratesIo:
                     info.newest_stable = ver
         except urllib.error.HTTPError as e:
             info.error = "not on crates.io" if e.code == 404 else f"crates.io HTTP {e.code}"
-        except (urllib.error.URLError, TimeoutError, ValueError) as e:
-            info.error = f"crates.io: {e}"
+            info.outage = e.code != 404
+        except OUTAGES as e:
+            info = Crate(name, error=f"crates.io: {e!r}", outage=True)
         self.cache[name] = info
         return info
 
-    def search(self, query: str) -> list[str]:
-        names: list[str] = []
+    def search(self, query: str) -> list[str] | None:
+        """The crates whose name contains `query`; None when crates.io does not answer."""
         try:
             data = self.get_json(f"crates?q={urllib.parse.quote(query)}&per_page=100")
-            names = [c["name"] for c in data.get("crates", []) if query.lower() in c["name"].lower()]
-        except (urllib.error.URLError, TimeoutError, ValueError) as e:
-            print(f"warning: crates.io search for {query!r} failed: {e}", file=sys.stderr)
-        return sorted(set(names))
+            return sorted({c["name"] for c in data["crates"] if query.lower() in c["name"].lower()})
+        except OUTAGES as e:
+            print(f"warning: crates.io search for {query!r} failed: {e!r}", file=sys.stderr)
+            return None
 
 
 def parse_time(text: str | None) -> dt.datetime | None:
@@ -182,11 +192,25 @@ class Alert:
 class Report:
     sections: list[str] = field(default_factory=list)
     alerts: list[Alert] = field(default_factory=list)
-    known_hqc: list[str] = field(default_factory=list)
+    known_hqc: list[str] | None = None  # None: never listed yet
+    unchecked: list[str] = field(default_factory=list)  # the sources that did not answer
+    kept: list[str] = field(default_factory=list)  # prefixes of the alerts they would have confirmed
 
     def alert(self, key: str, text: str) -> None:
         if all(a.key != key for a in self.alerts):
             self.alerts.append(Alert(key, text))
+
+    def not_checked(self, text: str, *alerts: str) -> None:
+        """Records a source that did not answer, and the alerts that depend on it, by prefix."""
+        if text not in self.unchecked:
+            self.unchecked.append(text)
+        self.kept += alerts
+
+    def keep(self, previous: set[str]) -> None:
+        """Keeps the previous alerts that could not be checked: silence does not settle them."""
+        for key in sorted(previous):
+            if any(f"{key}:".startswith(prefix) for prefix in self.kept):
+                self.alert(key, f"`{key}`: kept from the previous report, not checked this time.")
 
 
 def md_link(url: str, text: str) -> str:
@@ -210,7 +234,7 @@ def check_advisories(report: Report) -> None:
     # cargo audit: reads Cargo.lock and .cargo/audit.toml.
     if shutil.which("cargo-audit") is None:
         lines.append("- `cargo audit`: not installed, skipped.")
-        report.alert("tool:cargo-audit", "`cargo audit` is not installed: advisories were not checked.")
+        report.not_checked("`cargo audit` is not installed: advisories were not checked.", "audit:")
     else:
         proc = run(["cargo", "audit", "--json"])
         try:
@@ -219,7 +243,7 @@ def check_advisories(report: Report) -> None:
             data = None
         if data is None:
             lines.append(f"- `cargo audit` failed: `{proc.stderr.strip()[-300:]}`")
-            report.alert("tool:cargo-audit-failed", "`cargo audit` failed to run.")
+            report.not_checked("`cargo audit` failed to run.", "audit:")
         else:
             found = data.get("vulnerabilities", {}).get("list", [])
             warnings = [w for ws in (data.get("warnings") or {}).values() for w in (ws or [])]
@@ -234,7 +258,7 @@ def check_advisories(report: Report) -> None:
     # cargo deny: bench/compare is excluded by deny.toml.
     if shutil.which("cargo-deny") is None:
         lines.append("- `cargo deny check advisories`: not installed, skipped.")
-        report.alert("tool:cargo-deny", "`cargo deny` is not installed: advisories were not checked.")
+        report.not_checked("`cargo deny` is not installed: advisories were not checked.", "deny:")
     else:
         proc = run(["cargo", "deny", "--format", "json", "check", "advisories"])
         problems = []
@@ -254,7 +278,7 @@ def check_advisories(report: Report) -> None:
             lines.append(f"  - {aid}: {text}")
             report.alert(f"deny:{aid}", f"cargo deny: {aid} {text}")
         if proc.returncode != 0 and not problems:
-            report.alert("tool:cargo-deny-failed", "`cargo deny check advisories` failed.")
+            report.not_checked("`cargo deny check advisories` failed.", "deny:")
     report.sections.append("\n".join(lines))
 
 
@@ -282,7 +306,11 @@ def check_pinned(report: Report, cio: CratesIo) -> None:
         c = cio.crate(name)
         if not c.found:
             lines.append(f"| `{name}` | {pinned} | | | | {c.error} |")
-            report.alert(f"lookup:{name}", f"`{name}`: {c.error}")
+            if c.outage:
+                kinds = ("lookup", "stable", "update")
+                report.not_checked(f"`{name}`: {c.error}", *(f"{kind}:{name}:" for kind in kinds))
+            else:
+                report.alert(f"lookup:{name}", f"`{name}`: {c.error}")
             continue
         stable, pre = c.newest_stable, c.newest_pre
         status = "up to date"
@@ -324,13 +352,20 @@ def check_candidates(report: Report, cio: CratesIo, previous_hqc: list[str] | No
         names = current + [c for c in prim.get("candidates", []) if c not in current]
         if prim.get("search"):
             found = cio.search(prim["search"])
-            known = set(previous_hqc if previous_hqc is not None else []) | set(prim.get("candidates", [])) | set(current)
+            first_failed = found is None and previous_hqc is None
+            if found is None:
+                report.not_checked(f"{prim['name']}: the crates.io search failed.", f"new:{prim['name']}:")
+                found = previous_hqc or []
+            known = set(previous_hqc or []) | set(prim.get("candidates", [])) | set(current)
             for name in found:
                 if name not in names:
                     names.append(name)
                 if previous_hqc is not None and name not in known:
                     report.alert(f"new:{prim['name']}:{name}", f"New {prim['name']} crate on crates.io: `{name}`.")
-            report.known_hqc = sorted(set(found) | set(prim.get("candidates", [])) | set(current))
+            # A crate once seen stays known: it is not new when a later search lists it again. A first
+            # run whose search failed records nothing, or the next one would find every crate new.
+            if not first_failed:
+                report.known_hqc = sorted(known | set(found))
         lines += [
             "",
             f"### {prim['name']}",
@@ -340,11 +375,16 @@ def check_candidates(report: Report, cio: CratesIo, previous_hqc: list[str] | No
         ]
         crates = {n: cio.crate(n) for n in names}
         best_current = max((crates[c].recent_downloads for c in current if crates[c].found), default=None)
+        if any(crates[c].outage for c in current):
+            best_current = None  # nothing to compare with: the missing crate may be the most downloaded
+            report.kept.append(f"overtake:{prim['name']}:")
         for name in names:
             c = crates[name]
             role = "current" if name in current else ("library" if name in general else "alternative")
             if not c.found:
                 lines.append(f"| `{name}` | {role} | | | | {c.error} |")
+                if c.outage:
+                    report.not_checked(f"`{name}`: {c.error}", f"stale:{name}:", f"overtake:{prim['name']}:{name}:")
                 continue
             newest = c.newest_stable or c.newest_pre
             notes = []
@@ -405,11 +445,14 @@ def render(report: Report, new_keys: set[str], repo: str) -> str:
         head += [f"- {'**new** ' if a.key in new_keys else ''}{a.text}" for a in report.alerts]
     else:
         head.append("None.")
+    if report.unchecked:
+        head += ["", "Not checked this time, so the alerts that depend on it are those of the previous report:", ""]
+        head += [f"- {text}" for text in report.unchecked]
     state = json.dumps(report_state(report), sort_keys=True)
     return "\n".join(head) + "\n\n" + "\n\n".join(report.sections) + f"\n\n<!-- upstream-watch-state: {state} -->\n"
 
 
-def pr_body(new_alerts: list[Alert], gone: list[str], count: int) -> str:
+def pr_body(new_alerts: list[Alert], gone: list[str], count: int, unchecked: list[str]) -> str:
     lines = [
         f"The daily upstream watch found a change in its alerts and rewrites `{REPORT_PATH}` "
         f"({count} alerts in all). Auto-merge is on: this pull request merges once CI passes.",
@@ -419,6 +462,8 @@ def pr_body(new_alerts: list[Alert], gone: list[str], count: int) -> str:
         lines += ["New alerts:", ""] + [f"- {a.text}" for a in new_alerts] + [""]
     if gone:
         lines += ["Alerts gone since the last report:", ""] + [f"- `{k}`" for k in gone] + [""]
+    if unchecked:
+        lines += ["Not checked this time:", ""] + [f"- {text}" for text in unchecked] + [""]
     return "\n".join(lines)
 
 
@@ -523,6 +568,10 @@ def main() -> int:
     check_advisories(report)
     check_pinned(report, cio)
     check_candidates(report, cio, previous_hqc)
+    report.keep(previous_alerts)
+    for text in report.unchecked:
+        print(f"::error::not checked: {text}", file=sys.stderr)
+    status = 1 if report.unchecked else 0
 
     new_alerts = [a for a in report.alerts if a.key not in previous_alerts]
     gone = sorted(previous_alerts - {a.key for a in report.alerts})
@@ -536,27 +585,28 @@ def main() -> int:
             f"since {REPORT_PATH}; a pull request would be {'opened' if changed else 'skipped'}",
             file=sys.stderr,
         )
-        return 0
+        return status
 
     set_output("pr", "")
     pr = gh.open_pr()
     if not changed:
         print(f"the alerts match {REPORT_PATH} on main: no pull request")
-        if pr:
+        # An open one may hold an alert that could not be checked again.
+        if pr and not report.unchecked:
             gh.close_pr(pr["number"], f"The alerts match `{REPORT_PATH}` on main again: nothing to update.")
             print(f"closed #{pr['number']}")
-        return 0
+        return status
 
     # An open pull request that already proposes these alerts is left alone, so that CI does not
     # run again every day for download counts alone.
     if pr and state_of(gh.file_on_branch(REPORT_PATH)[1]) == report_state(report):
         print(f"#{pr['number']} already proposes these alerts")
         set_output("pr", str(pr["number"]))
-        return 0
+        return status
 
     gh.reset_branch()
     gh.commit_file(REPORT_PATH, body, PR_TITLE)
-    text = pr_body(new_alerts, gone, len(report.alerts))
+    text = pr_body(new_alerts, gone, len(report.alerts), report.unchecked)
     if pr:
         gh.call("PATCH", f"/pulls/{pr['number']}", {"body": text})
         print(f"updated #{pr['number']}")
@@ -566,7 +616,7 @@ def main() -> int:
         gh.call("POST", f"/issues/{pr['number']}/labels", {"labels": [LABEL]})
         print(f"opened #{pr['number']}")
     set_output("pr", str(pr["number"]))
-    return 0
+    return status
 
 
 if __name__ == "__main__":

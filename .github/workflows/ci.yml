@@ -30,6 +30,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/test-check-integration.py
+      - run: python3 scripts/test-upstream-watch.py
 
   rust:
     name: Rust (fmt, clippy, tests)
