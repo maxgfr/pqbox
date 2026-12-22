@@ -30,11 +30,12 @@ length checks are pqbox's), and the ML-DSA verify and sign-seed vectors through
 sign-seed vectors are the ML-DSA signing KAT (deterministic and hedged); the `Internal` ones
 (a precomputed mu without a message) have no counterpart in pqbox and are skipped.
 
-Inline vectors in `tests/kat.rs` and `src/hazmat.rs` cite their source next to each test: RFC 8032
-(Ed25519), RFC 7748 (X25519), RFC 6979 A.2.6 (the P-384 key pair), RFC 5869 (HKDF), RFC 4231
-(HMAC), the FIPS 180-4 / FIPS 202 examples, draft-irtf-cfrg-xchacha A.3.1, NIST CAVP
-`gcmEncryptExtIV256.rsp`, the BLAKE3 reference `test_vectors.json`, and the Argon2 reference
-implementation output used in the `argon2` crate's KATs.
+Inline vectors in `tests/kat.rs`, `tests/ecdsa.rs` and `src/hazmat.rs` cite their source next to
+each test: RFC 8032 (Ed25519), RFC 7748 (X25519), RFC 6979 A.2.6 (the P-384 key pair and SHA-384
+signatures), RFC 5869 (HKDF), RFC 4231 (HMAC), the FIPS 180-4 / FIPS 202 examples,
+draft-irtf-cfrg-xchacha A.3.1, NIST CAVP `gcmEncryptExtIV256.rsp`, the BLAKE3 reference
+`test_vectors.json`, and the Argon2 reference implementation output used in the `argon2` crate's
+KATs.
 
 No official vectors are run for Classic McEliece 8192128. The NIST round-4 KAT files depend on the
 NIST AES-CTR DRBG, which pqbox does not implement. The `classic-mceliece-rust` crate checks those
