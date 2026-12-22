@@ -6,9 +6,9 @@
 mod common;
 
 use libfuzzer_sys::fuzz_target;
-use pqbox::{SuitePolicy, seal};
+use pqbox::{Suite, SuitePolicy, seal};
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(init: common::valid_box(Suite::Max), |data: &[u8]| {
     let Some((first, rest)) = data.split_first() else {
         return;
     };

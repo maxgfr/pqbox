@@ -73,7 +73,7 @@ def verify(
     """Return ``True`` if every component signature verifies, ``False`` otherwise.
 
     Raises ``PqboxError`` for malformed input, a signature of another suite or a suite that is
-    not allowed. Signatures are strongly unforgeable: the ECDSA P-384 half must be low-S.
+    not allowed. Never use a signature as a unique identifier (see THREAT_MODEL.md).
     """
 
 def seal(public_key: bytes, plaintext: bytes, *, allow_suites: Optional[Sequence[str]] = None) -> bytes:

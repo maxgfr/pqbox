@@ -307,9 +307,11 @@ For everything else, use `pqbox-max`.
     to the device can recover keys this way (see
     [Implementation attacks on ML-KEM and ML-DSA](#implementation-attacks-on-ml-kem-and-ml-dsa-2026)).
 - **Copies in stack memory.** Zeroizing buffers are wiped, but the compiler and the underlying
-  crates also move secrets through the stack and registers, where nothing wipes them: after a call,
-  a memory dump can still show shared secrets, derived keys or a signing seed. Argon2's working
-  memory is freed without being wiped too.
+  crates also move secrets through the stack and registers, where nothing wipes them. Searching the
+  WebAssembly memory of pqbox 1.4.1 after each call found, on the stack, shared secrets, HKDF and
+  Argon2id outputs and, after key generation, the ML-DSA signing seed (all four suites). That seed
+  was not there after signing. Native builds have not been searched: expect the same. Argon2's
+  working memory is freed without being wiped too.
 - **JavaScript and WebAssembly.**
   - Secrets cross into JavaScript as `Uint8Array`s, and JavaScript memory cannot be reliably
     wiped: the garbage collector may copy buffers and keep them until reclaimed.
