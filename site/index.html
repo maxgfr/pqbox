@@ -173,7 +173,7 @@
         <code>slh-dsa</code> 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates build it only with the
         <code>paranoid</code> cargo feature; the Python wheels and the npm package include it.</li>
       <li><strong><code>pqbox-hqc</code> is experimental</strong>: it uses the pinned
-        <code>hqc-kem</code> 0.1.0-rc.0 draft backend, with <code>suite-hqc</code> off by default
+        <code>hqc-kem</code> 0.1.0-rc.3 draft backend, with <code>suite-hqc</code> off by default
         in Rust and explicit suite policy opt-in in all bindings. HQC diversifies encryption,
         not signatures; Max remains the recommended suite.</li>
       <li><strong>Lattice research in 2026.</strong> The quantum algorithms for module lattices
@@ -218,7 +218,7 @@
           <tr>
             <th scope="row">Composite signature</th>
             <td>ML-DSA + ECDSA P-384 (or + SLH-DSA, or + Ed25519, by suite)</td>
-            <td>Valid only if every component verifies. Strongly unforgeable: ECDSA must be low-<code>s</code>, Ed25519 is verified strictly.</td>
+            <td>Valid only if every component verifies. ECDSA must be low-<code>s</code> and Ed25519 is verified strictly, but do not use a signature as a unique identifier: a signed message can have several.</td>
           </tr>
           <tr>
             <th scope="row">AEAD</th>
