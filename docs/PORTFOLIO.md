@@ -103,6 +103,9 @@ It reads resolved package versions (not dependency selectors) from npm, Cargo,
 uv, Poetry, pnpm, Yarn and Bun text lockfiles. Unrecognized versions of the
 required libraries and unreadable lockfiles fail the gate; it does not verify
 the provenance or integrity of the resolved packages.
+In a `Cargo.lock` it also refuses `ecdsa` 0.17.0 and 0.17.0-rc.23
+(RUSTSEC-2026-0662). That defect concerns P-521 only, so PQBox signatures made
+with these versions stay valid and no PQBox key needs to be rotated.
 
 For GitHub Actions, callers can pin the reusable
 `.github/workflows/consumer-policy.yml` workflow to a reviewed commit of

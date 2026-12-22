@@ -16,6 +16,13 @@ import sys
 import tomllib
 
 MINIMUM = {"pqbox": (1, 2, 1), "llm-connect": (3, 0, 5)}
+# Crate versions withdrawn for a security defect, refused in every Cargo.lock.
+REFUSED_CRATES = {
+    # RUSTSEC-2026-0662: wrong conversion of long prehashes on P-521. PQBox uses P-384, which is not
+    # affected, but the consumer may use P-521 through the same crate.
+    ("ecdsa", "0.17.0-rc.23"): "RUSTSEC-2026-0662, P-521 only; update to 0.17.1 or later",
+    ("ecdsa", "0.17.0"): "RUSTSEC-2026-0662, P-521 only; update to 0.17.1 or later",
+}
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -154,6 +161,18 @@ def lock_versions(path: Path, producer: bool = False) -> dict[str, set[tuple[int
     return results
 
 
+def refused_crates(path: Path) -> list[str]:
+    """The refused crates of a Cargo.lock. Same-named packages of other ecosystems are unrelated."""
+    if path.name != "Cargo.lock":
+        return []
+    found = set()
+    for package in tomllib.loads(path.read_text()).get("package", []):
+        key = (package.get("name"), package.get("version"))
+        if key in REFUSED_CRATES:
+            found.add(f"{key[0]} {key[1]} is refused ({REFUSED_CRATES[key]})")
+    return sorted(found)
+
+
 def run(root: Path, requirements: set[str], producer: bool = False) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
@@ -175,9 +194,11 @@ def run(root: Path, requirements: set[str], producer: bool = False) -> list[str]
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("lockfile is not a regular file inside the checkout")
             found = lock_versions(path, producer and path == root / "bun.lock")
+            refused = refused_crates(path)
         except (ValueError, OSError, TypeError, KeyError, AttributeError) as error:
             errors.append(f"{path.relative_to(root)}: cannot read lockfile ({type(error).__name__})")
             continue
+        errors.extend(f"{path.relative_to(root)}: {reason}" for reason in refused)
         for name, versions in found.items():
             resolved[name].update(versions)
             for item in sorted(versions):
