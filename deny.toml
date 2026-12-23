@@ -64,6 +64,7 @@ allow-build-scripts = [
     "blake3",
     "classic-mceliece-rust",
     "constant_time_eq",
+    "cpufeatures",
     "curve25519-dalek",
     "libcrux-intrinsics",
     "libcrux-ml-kem",

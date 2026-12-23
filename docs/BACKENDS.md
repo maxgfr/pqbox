@@ -25,7 +25,7 @@ operation draws its randomness from the operating system, as in real use. Signat
 
 Versions when measured: `ml-kem` 0.3.3, `ml-dsa` 0.1.1, `p384` 0.14.0; `libcrux-ml-kem` 0.0.12,
 `libcrux-ml-dsa` 0.0.12; `aws-lc-rs` 1.19.0 with `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0, the default,
-non-FIPS build). The workspace has since moved to `ml-kem` 0.3.7, `ml-dsa` 0.1.3 and 0.0.13 of both
+non-FIPS build). The workspace has since moved to `ml-kem` 0.3.8, `ml-dsa` 0.1.3 and 0.0.13 of both
 libcrux crates.
 
 | Operation | RustCrypto | libcrux | aws-lc-rs |
@@ -129,7 +129,7 @@ option (`--cfg curve25519_dalek_backend="fiat"`). The repository's
 [`.cargo/config.toml`](../.cargo/config.toml) selects both, so CI, the CLI binaries, the wheels and
 the npm package use them; see [fiat-crypto backends](#fiat-crypto-backends). Only the field
 operations are proved, not the curve arithmetic, ECDSA or the glue around them. The
-[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.7/ml-kem/README.md),
+[`ml-kem`](https://github.com/RustCrypto/KEMs/blob/ml-kem/v0.3.8/ml-kem/README.md),
 [`ml-dsa`](https://github.com/RustCrypto/signatures/blob/ml-dsa/v0.1.3/ml-dsa/README.md) and
 [`p384`](https://github.com/RustCrypto/elliptic-curves/blob/p384/v0.14.0/p384/README.md) READMEs
 state they have never been independently audited. `ml-dsa` had a timing side channel,
