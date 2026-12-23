@@ -1555,7 +1555,7 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
 name = "pqbox"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "pqbox-cli"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "base64ct",
  "clap",
@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "pqbox-py"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "getrandom",
  "pqbox",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "pqbox-wasm"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "getrandom",
  "js-sys",
