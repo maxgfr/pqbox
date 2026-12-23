@@ -1,7 +1,7 @@
 name: Pages
 
 # Publishes site/ (static HTML, CSS and JavaScript, no build step) to GitHub Pages at
-# https://maxgfr.github.io/pqbox/. Runs only for changes to site/ on main (or by hand on main).
+# https://pqbox.maxgfr.fr/. Runs only for changes to site/ on main (or by hand on main).
 on:
   push:
     branches: [main]
