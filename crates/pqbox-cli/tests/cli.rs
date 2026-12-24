@@ -68,6 +68,132 @@ fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
+#[test]
+fn info_counts_raw_streams_and_validates_the_entire_base64_input() {
+    let dir = key_directory();
+    let msg = vec![0x42; 256 * 1024 + 1];
+    let key = dir.path("k.pub");
+    let raw = ok(&["seal", "--to", s(&key), "--raw"], &msg);
+    let mut text = ok(&["seal", "--to", s(&key)], &msg);
+    let path = dir.path("raw");
+    fs::write(&path, &raw).unwrap();
+    let info = ok(&["info"], &raw);
+    assert!(String::from_utf8_lossy(&info).contains(&format!("size:    {} bytes ({} body)", raw.len(), raw.len() - 6)));
+    assert_eq!(ok(&["info", s(&path)], b""), info);
+    assert_eq!(ok(&["info"], &text), info);
+    text.push(b'!');
+    assert_eq!(run(&["info"], &text).status.code(), Some(2));
+    assert_eq!(run(&["info"], b"PQB").status.code(), Some(2));
+}
+
+#[test]
+fn closed_stdout_is_an_io_error_instead_of_a_panic() {
+    let dir = key_directory();
+    for args in [
+        &["hash"][..],
+        &["info", "k.pub"],
+        &["selftest"],
+        &["selftest", "--json"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = Command::new(bin())
+            .args(args)
+            .current_dir(&dir.0)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert!(err.starts_with("error: "), "{err}");
+        assert!(!err.contains("panicked"), "{err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_errors_name_the_input_directory() {
+    let dir = TempDir::new();
+    for args in [&["hash", "-i"][..], &["info"]] {
+        let out = Command::new(bin()).args(args).arg(&dir.0).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(s(&dir.0)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn long_valid_output_names_allow_staging_and_replacement() {
+    let dir = TempDir::new();
+    let prefix = dir.path(&"k".repeat(240));
+    ok(&["keygen", "kem", "-o", s(&prefix)], b"");
+    ok(&["keygen", "kem", "-o", s(&prefix), "--force"], b"");
+    let file = dir.path(&"s".repeat(240));
+    ok(
+        &["seal", "--to", s(&prefix.with_extension("pub")), "-o", s(&file)],
+        b"document",
+    );
+    assert_eq!(
+        ok(
+            &["open", "--key", s(&prefix.with_extension("sec")), "-i", s(&file)],
+            b""
+        ),
+        b"document"
+    );
+    assert_eq!(entries(&dir).len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn output_never_replaces_a_socket() {
+    use std::os::unix::{fs::FileTypeExt, net::UnixListener};
+    let dir = key_directory();
+    let socket = dir.path("sock.pub");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    for args in [
+        &["seal", "--to", "k.pub", "-o", "sock.pub"][..],
+        &["keygen", "kem", "-o", "sock", "--force"],
+    ] {
+        let out = Command::new(bin()).args(args).current_dir(&dir.0).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not a regular file"));
+        assert!(socket.metadata().unwrap().file_type().is_socket());
+        assert!(!dir.path("sock.sec").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_paths_reach_the_filesystem() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = key_directory();
+    let input = dir.0.join(std::ffi::OsStr::from_bytes(b"input-\xff"));
+    let output = dir.0.join(std::ffi::OsStr::from_bytes(b"box-\xfe"));
+    let wrote = fs::write(&input, b"document");
+    let hash = Command::new(bin()).args(["hash", "-i"]).arg(&input).output().unwrap();
+    if wrote.is_err() {
+        // Some filesystems (including APFS) reject the name. The diagnostic
+        // should still come from opening the path, not argument parsing.
+        assert_eq!(hash.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&hash.stderr).contains("input-"));
+        return;
+    }
+    assert_eq!(hash.stdout, ok(&["hash"], b"document"));
+    let sealed = Command::new(bin())
+        .current_dir(&dir.0)
+        .args(["seal", "--to", "k.pub", "-i"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(sealed.status.success(), "{sealed:?}");
+    assert_eq!(
+        ok(&["open", "--key", s(&dir.path("k.sec"))], &fs::read(output).unwrap()),
+        b"document"
+    );
+}
+
 fn seal_open_round_trip(suite: &str, raw: bool) {
     let dir = TempDir::new();
     let prefix = dir.path("k");

@@ -394,7 +394,9 @@ into the binary (the `xwing` and `pqbox-max` entries of
 [`tests/vectors/pqbox/kat.json`](crates/pqbox-core/tests/vectors/pqbox/kat.json)).
 
 Keys, boxes and signatures are base64 text by default, or raw bytes with `--raw`. Both forms are
-accepted as input.
+accepted as input. Use `-` for standard input or output. On Unix, file paths need
+not be valid UTF-8. Output paths must name regular files or new files. For a pipe
+or device, redirect standard output instead. A failed output write exits with code 2.
 
 Secret keys and decrypted plaintext written to a file get mode 0600 on Unix, whatever the umask.
 Every file is written atomically (a temporary file in the same directory, flushed, then renamed into

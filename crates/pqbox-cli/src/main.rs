@@ -74,10 +74,10 @@ enum Command {
         to: PathBuf,
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
-        input: String,
+        input: PathBuf,
         /// Output file ("-" for stdout). It cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
-        output: String,
+        output: PathBuf,
         /// Write raw bytes instead of base64.
         #[arg(long)]
         raw: bool,
@@ -91,11 +91,11 @@ enum Command {
         key: PathBuf,
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
-        input: String,
+        input: PathBuf,
         /// Output file ("-" for stdout). A file is replaced atomically and gets mode 0600. It
         /// cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
-        output: String,
+        output: PathBuf,
         #[command(flatten)]
         policy: Policy,
     },
@@ -106,10 +106,10 @@ enum Command {
         key: PathBuf,
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
-        input: String,
+        input: PathBuf,
         /// Output file ("-" for stdout). It cannot be a file the command reads.
         #[arg(short, long, default_value = "-")]
-        output: String,
+        output: PathBuf,
         /// Write raw bytes instead of base64.
         #[arg(long)]
         raw: bool,
@@ -126,7 +126,7 @@ enum Command {
         sig: PathBuf,
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
-        input: String,
+        input: PathBuf,
         #[command(flatten)]
         policy: Policy,
     },
@@ -137,13 +137,13 @@ enum Command {
         alg: String,
         /// Input file ("-" for stdin).
         #[arg(short, long, default_value = "-")]
-        input: String,
+        input: PathBuf,
     },
     /// Show the type and suite of a pqbox object.
     Info {
         /// Object file ("-" for stdin).
         #[arg(default_value = "-")]
-        file: String,
+        file: PathBuf,
     },
     /// Check this build offline in about a second: seal/open and sign/verify round trips and
     /// tamper detection for pqbox-max and xwing, plus the frozen known answers built into the
@@ -176,19 +176,26 @@ fn rng() -> UnwrapErr<getrandom::SysRng> {
     UnwrapErr(getrandom::SysRng)
 }
 
+fn read_chunk(reader: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
 /// Reads all of `reader` into a zeroizing buffer. `read_to_end` would grow a plain `Vec` by
 /// reallocation, leaving copies of a plaintext in freed memory; here every outgrown buffer is
 /// wiped before it is freed.
 fn read_all(mut reader: impl Read, size_hint: usize) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut buf = Zeroizing::new(Vec::with_capacity(size_hint.saturating_add(1).max(8192)));
+    let mut buf = Zeroizing::new(Vec::with_capacity(size_hint.max(8192)));
     let mut chunk = Zeroizing::new([0u8; 8192]);
     loop {
-        let n = match reader.read(&mut chunk[..]) {
-            Ok(0) => return Ok(buf),
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
+        let n = read_chunk(&mut reader, &mut chunk[..])?;
+        if n == 0 {
+            return Ok(buf);
+        }
         let data = chunk.get(..n).unwrap_or_default();
         if buf.len() + n > buf.capacity() {
             let mut bigger = Zeroizing::new(Vec::with_capacity((buf.len() + n).saturating_mul(2)));
@@ -200,14 +207,18 @@ fn read_all(mut reader: impl Read, size_hint: usize) -> io::Result<Zeroizing<Vec
 }
 
 /// Reads a file, or stdin for `-`, into a zeroizing buffer (inputs may be plaintext).
-fn read_input(path: &str) -> Res<Zeroizing<Vec<u8>>> {
-    if path == "-" {
+fn read_input(path: &Path) -> Res<Zeroizing<Vec<u8>>> {
+    if path.as_os_str() == "-" {
         Ok(read_all(io::stdin().lock(), 0)?)
     } else {
-        let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        let size = file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
-        Ok(read_all(file, size).map_err(|e| format!("{path}: {e}"))?)
+        read_file(path)
     }
+}
+
+fn read_file(path: &Path) -> Res<Zeroizing<Vec<u8>>> {
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let size = file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
+    Ok(read_all(file, size).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
 /// A file that a command reads or writes: a path, or a standard stream.
@@ -219,11 +230,11 @@ enum Endpoint<'a> {
 
 impl<'a> Endpoint<'a> {
     /// The input of a command: stdin for `-`.
-    fn input(path: &'a str) -> Self {
-        if path == "-" {
+    fn input(path: &'a Path) -> Self {
+        if path.as_os_str() == "-" {
             Self::Stdin
         } else {
-            Self::File(Path::new(path))
+            Self::File(path)
         }
     }
 
@@ -261,26 +272,33 @@ impl<'a> Endpoint<'a> {
     }
 
     fn is_same_file(&self, other: &Self) -> bool {
-        (self.inode().is_some() && self.inode() == other.inode())
-            || (self.canonical().is_some() && self.canonical() == other.canonical())
+        if let (Some(a), Some(b)) = (self.inode(), other.inode()) {
+            return a == b;
+        }
+        self.canonical().is_some_and(|path| Some(path) == other.canonical())
+    }
+}
+
+/// Atomic replacement is only meaningful for ordinary files. In particular,
+/// never rename a temporary file over a named pipe, socket or device.
+fn check_destination(path: &Path) -> Res<()> {
+    match fs::metadata(path) {
+        Ok(m) if m.is_dir() => Err(format!("{}: is a directory", path.display()).into()),
+        Ok(m) if !m.is_file() => Err(format!("{}: not a regular file", path.display()).into()),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display()).into()),
     }
 }
 
 /// Refuses an output that is one of the files the command reads, before anything is read or
 /// written: `sign --key k.sec -o k.sec` would replace the secret key by a signature.
-fn check_output(output: &str, reads: &[(&str, Endpoint)]) -> Res<()> {
-    let out = if output == "-" {
+fn check_output(output: &Path, reads: &[(&str, Endpoint)]) -> Res<()> {
+    let out = if output.as_os_str() == "-" {
         Endpoint::Stdout
     } else {
-        let path = Path::new(output);
-        match fs::metadata(path) {
-            Ok(m) if m.is_dir() => return Err(format!("{output}: is a directory").into()),
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            // What is there cannot be told, so neither can whether it is safe to replace.
-            Err(e) => return Err(format!("{output}: {e}").into()),
-        }
-        Endpoint::File(path)
+        check_destination(output)?;
+        Endpoint::File(output)
     };
     match reads.iter().find(|(_, read)| out.is_same_file(read)) {
         Some((what, _)) => Err(format!("the output is the same file as the {what}: choose another output").into()),
@@ -290,26 +308,31 @@ fn check_output(output: &str, reads: &[(&str, Endpoint)]) -> Res<()> {
 
 /// Writes to stdout (`-`) or to a file, atomically, replacing any existing file.
 /// `secret` outputs (decrypted plaintext) get mode 0600. Call [`check_output`] first.
-fn write_output(path: &str, data: &[u8], secret: bool) -> Res<()> {
-    if path == "-" {
+fn write_output(path: &Path, data: &[u8], secret: bool) -> Res<()> {
+    if path.as_os_str() == "-" {
         let mut out = io::stdout().lock();
         out.write_all(data)?;
         out.flush()?;
         Ok(())
     } else {
-        Pending::write(Path::new(path), data, secret)?.place(true)
+        Pending::write(path, data, secret)?.place(true)
     }
 }
 
-/// An unused hidden name next to `path`, ending in `.<extension>`.
+#[cfg(unix)]
+fn parent_dir(target: &Path) -> &Path {
+    target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Keep temporary names short even when the target is at the filename limit.
 fn hidden_name(path: &Path, extension: &str) -> io::Result<PathBuf> {
-    let name = path
-        .file_name()
+    path.file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
-    let mut hidden = std::ffi::OsString::from(".");
-    hidden.push(name);
-    hidden.push(format!(".{:016x}.{extension}", rand_core::Rng::next_u64(&mut rng())));
-    Ok(path.with_file_name(hidden))
+    let id = rand_core::Rng::next_u64(&mut rng());
+    Ok(path.with_file_name(format!(".pqbox-{id:016x}.{extension}")))
 }
 
 /// Creates a fresh temporary file next to `path`, with mode 0600 on Unix when `secret`.
@@ -387,7 +410,8 @@ impl<'a> Pending<'a> {
         })?;
         // Persist the rename itself (best effort: not every platform can sync a directory).
         #[cfg(unix)]
-        if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
+        {
+            let dir = parent_dir(target);
             let _ = File::open(dir).and_then(|d| d.sync_all());
         }
         Ok(())
@@ -454,15 +478,15 @@ fn place_pair(public: &Pending, secret: &Pending, overwrite: bool) -> Res<()> {
 
 /// Raw bytes, or base64 text with a trailing newline, in a zeroizing buffer of the exact size
 /// (secret keys go through here, so no reallocation may leave a copy behind).
-fn encode(data: &[u8], raw: bool) -> Zeroizing<Vec<u8>> {
+fn encode(data: Zeroizing<Vec<u8>>, raw: bool) -> Zeroizing<Vec<u8>> {
     if raw {
-        return Zeroizing::new(data.to_vec());
+        return data;
     }
-    let len = Base64::encoded_len(data);
+    let len = Base64::encoded_len(&data);
     let mut out = Zeroizing::new(vec![0u8; len + 1]);
     if let Some((text, newline)) = out.split_at_mut_checked(len) {
         // Cannot fail: the buffer has exactly the encoded length.
-        let _ = Base64::encode(data, text);
+        let _ = Base64::encode(&data, text);
         newline.fill(b'\n');
     }
     out
@@ -470,11 +494,11 @@ fn encode(data: &[u8], raw: bool) -> Zeroizing<Vec<u8>> {
 
 /// Raw if it starts with the `PQB` magic, otherwise base64 (surrounding whitespace ignored). The
 /// result is zeroizing: it may be a secret key.
-fn decode(data: &[u8]) -> Res<Zeroizing<Vec<u8>>> {
+fn decode(data: Zeroizing<Vec<u8>>) -> Res<Zeroizing<Vec<u8>>> {
     if data.starts_with(&format::MAGIC) {
-        return Ok(Zeroizing::new(data.to_vec()));
+        return Ok(data);
     }
-    let text = std::str::from_utf8(data)
+    let text = std::str::from_utf8(&data)
         .map_err(|_| "input is neither a raw pqbox object nor base64 text")?
         .trim_ascii();
     Base64::decode_vec(text)
@@ -483,10 +507,38 @@ fn decode(data: &[u8]) -> Res<Zeroizing<Vec<u8>>> {
 }
 
 fn read_object(path: &Path) -> Res<Zeroizing<Vec<u8>>> {
-    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let size = file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0));
-    let data = read_all(file, size).map_err(|e| format!("{}: {e}", path.display()))?;
-    decode(&data)
+    decode(read_file(path)?)
+}
+
+/// Raw objects only need their header and byte count. Drain streams to EOF,
+/// including pipes, without retaining a potentially large or secret body.
+/// Text input still goes through full base64 validation.
+fn object_info(mut reader: impl Read, file_size: Option<u64>) -> Res<(format::Header, u64)> {
+    let mut prefix = Zeroizing::new(Vec::with_capacity(format::HEADER_LEN));
+    reader
+        .by_ref()
+        .take(format::HEADER_LEN as u64)
+        .read_to_end(&mut prefix)?;
+    if prefix.starts_with(&format::MAGIC) {
+        let (header, _) = format::parse(&prefix)?;
+        let mut size = prefix.len() as u64;
+        // Only regular files have a known size. Virtual files can report zero
+        // even after we have read a full header from them.
+        if let Some(len) = file_size.filter(|&len| len >= size) {
+            return Ok((header, len));
+        }
+        let mut buf = Zeroizing::new(vec![0; 64 * 1024]);
+        loop {
+            let n = read_chunk(&mut reader, &mut buf)?;
+            if n == 0 {
+                return Ok((header, size));
+            }
+            size += n as u64;
+        }
+    }
+    let hint = file_size.and_then(|len| usize::try_from(len).ok()).unwrap_or(0);
+    let data = decode(read_all(prefix.as_slice().chain(reader), hint)?)?;
+    Ok((format::parse(&data)?.0, data.len() as u64))
 }
 
 fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
@@ -498,6 +550,15 @@ fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
 
 fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res<()> {
     let suite = Suite::from_name(suite)?;
+    let pub_path = with_ext(out, "pub");
+    let sec_path = with_ext(out, "sec");
+    // Refuse before writing anything.
+    for p in [&sec_path, &pub_path] {
+        if !force && p.symlink_metadata().is_ok() {
+            return Err(exists(p));
+        }
+        check_destination(p)?;
+    }
     let (public, secret) = match kind {
         KeyType::Kem => {
             let sk = kem::SecretKey::generate(suite, &mut rng())?;
@@ -508,21 +569,15 @@ fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res
             (sk.public_key().to_bytes(), sk.to_bytes())
         }
     };
-    let pub_path = with_ext(out, "pub");
-    let sec_path = with_ext(out, "sec");
-    // Refuse before writing anything.
-    for p in [&sec_path, &pub_path] {
-        if !force && p.symlink_metadata().is_ok() {
-            return Err(exists(p));
-        }
-        if p.is_dir() {
-            return Err(format!("{}: is a directory", p.display()).into());
-        }
-    }
-    let secret = Pending::write(&sec_path, &encode(&secret, raw), true)?;
-    let public = Pending::write(&pub_path, &encode(&public, raw), false)?;
+    let secret = Pending::write(&sec_path, &encode(secret, raw), true)?;
+    let public = Pending::write(&pub_path, &encode(Zeroizing::new(public), raw), false)?;
     place_pair(&public, &secret, force)?;
-    eprintln!("wrote {} and {} ({suite})", pub_path.display(), sec_path.display());
+    let _ = writeln!(
+        io::stderr().lock(),
+        "wrote {} and {} ({suite})",
+        pub_path.display(),
+        sec_path.display()
+    );
     Ok(())
 }
 
@@ -552,7 +607,8 @@ fn run(cli: Cli) -> Res<()> {
             let pk = kem::PublicKey::from_bytes_with_policy(&read_object(&to)?, policy.get()?)?;
             let pt = read_input(&input)?;
             let sealed = pqbox::seal(&pk, &pt, &mut rng())?;
-            write_output(&output, &encode(&sealed, raw), false)
+            drop(pt);
+            write_output(&output, &encode(Zeroizing::new(sealed), raw), false)
         }
         Command::Open {
             key,
@@ -569,7 +625,7 @@ fn run(cli: Cli) -> Res<()> {
             )?;
             let policy = policy.get()?;
             let sk = kem::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy)?;
-            let sealed = decode(&read_input(&input)?)?;
+            let sealed = decode(read_input(&input)?)?;
             let pt = pqbox::open_with_policy(&sk, &sealed, policy)?;
             write_output(&output, &pt, true)
         }
@@ -590,7 +646,7 @@ fn run(cli: Cli) -> Res<()> {
             let sk = sign::SecretKey::from_bytes_with_policy(&read_object(&key)?, policy.get()?)?;
             let msg = read_input(&input)?;
             let sig = sk.sign(&msg, &mut rng())?;
-            write_output(&output, &encode(&sig.to_bytes(), raw), false)
+            write_output(&output, &encode(Zeroizing::new(sig.to_bytes()), raw), false)
         }
         Command::Verify {
             key,
@@ -604,7 +660,7 @@ fn run(cli: Cli) -> Res<()> {
             let msg = read_input(&input)?;
             match pk.verify(&msg, &sig) {
                 Ok(()) => {
-                    eprintln!("OK");
+                    let _ = writeln!(io::stderr().lock(), "OK");
                     Ok(())
                 }
                 Err(pqbox::Error::BadSignature) => Err(Failure {
@@ -617,39 +673,50 @@ fn run(cli: Cli) -> Res<()> {
         Command::Hash { alg, input } => {
             let alg = hash::Algorithm::from_name(&alg)?;
             let mut hasher = hash::Hasher::new(alg);
-            let mut reader: Box<dyn Read> = if input == "-" {
+            let mut reader: Box<dyn Read> = if input.as_os_str() == "-" {
                 Box::new(io::stdin().lock())
             } else {
-                Box::new(File::open(&input).map_err(|e| format!("{input}: {e}"))?)
+                Box::new(File::open(&input).map_err(|e| format!("{}: {e}", input.display()))?)
             };
             let mut buf = vec![0u8; 64 * 1024];
             loop {
-                let n = reader.read(&mut buf)?;
+                let n = read_chunk(&mut *reader, &mut buf).map_err(|e| format!("{}: {e}", input.display()))?;
                 if n == 0 {
                     break;
                 }
                 hasher.update(buf.get(..n).unwrap_or_default());
             }
-            let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-            println!("{hex}");
+            let mut out = io::stdout().lock();
+            for byte in hasher.finalize() {
+                write!(out, "{byte:02x}")?;
+            }
+            writeln!(out)?;
+            out.flush()?;
             Ok(())
         }
         Command::Info { file } => {
-            let data = decode(&read_input(&file)?)?;
-            let (h, body) = format::parse(&data)?;
-            let suite = if h.kind == Kind::AeadCiphertext {
-                pqbox::aead::Algorithm::from_id(h.suite)?.name().to_string()
+            let (h, size) = if file.as_os_str() == "-" {
+                object_info(io::stdin().lock(), None)?
             } else {
-                Suite::from_id(h.suite)?.name().to_string()
+                let reader = File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let size = reader.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+                object_info(reader, size).map_err(|e| format!("{}: {}", file.display(), e.message))?
             };
-            println!("type:    {}", h.kind.name());
-            println!("suite:   {suite}");
-            println!("version: {}", h.version);
-            println!("size:    {} bytes ({} body)", data.len(), body.len());
+            let suite = if h.kind == Kind::AeadCiphertext {
+                pqbox::aead::Algorithm::from_id(h.suite)?.name()
+            } else {
+                Suite::from_id(h.suite)?.name()
+            };
+            let mut out = io::stdout().lock();
+            writeln!(out, "type:    {}", h.kind.name())?;
+            writeln!(out, "suite:   {suite}")?;
+            writeln!(out, "version: {}", h.version)?;
+            writeln!(out, "size:    {size} bytes ({} body)", size - format::HEADER_LEN as u64)?;
+            out.flush()?;
             Ok(())
         }
         Command::Selftest { json } => {
-            if selftest::run(json) {
+            if selftest::run(json, io::stdout().lock())? {
                 Ok(())
             } else {
                 Err(Failure {
@@ -666,9 +733,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             if f.code == 1 {
-                eprintln!("{}", f.message);
+                let _ = writeln!(io::stderr().lock(), "{}", f.message);
             } else {
-                eprintln!("error: {}", f.message);
+                let _ = writeln!(io::stderr().lock(), "error: {}", f.message);
             }
             ExitCode::from(f.code)
         }
@@ -678,6 +745,53 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_info_reads_only_the_header_when_size_is_known() {
+        let data = b"PQB\x02\x01\x02body";
+        let mut reader = data.as_slice();
+        let (_, size) = object_info(&mut reader, Some(data.len() as u64)).ok().unwrap();
+        assert_eq!(size, data.len() as u64);
+        assert_eq!(reader, b"body");
+        for unknown in [None, Some(0)] {
+            let mut reader = data.as_slice();
+            let (_, size) = object_info(&mut reader, unknown).ok().unwrap();
+            assert_eq!(size, data.len() as u64);
+            assert!(reader.is_empty());
+        }
+    }
+
+    #[test]
+    fn interrupted_reads_are_retried() {
+        struct InterruptedOnce(bool);
+        impl Read for InterruptedOnce {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if !self.0 {
+                    self.0 = true;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                b"test".as_slice().read(buf)
+            }
+        }
+        let mut buf = [0; 4];
+        assert_eq!(read_chunk(&mut InterruptedOnce(false), &mut buf).unwrap(), 4);
+        assert_eq!(&buf, b"test");
+    }
+
+    #[test]
+    fn raw_objects_reuse_the_original_buffer() {
+        let raw = Zeroizing::new(b"PQB\x02\x01\x02".to_vec());
+        let address = raw.as_ptr();
+        let decoded = decode(encode(raw, true)).ok().unwrap();
+        assert_eq!(address, decoded.as_ptr());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bare_output_names_sync_the_current_directory() {
+        assert_eq!(parent_dir(Path::new("out")), Path::new("."));
+        assert_eq!(parent_dir(Path::new("dir/out")), Path::new("dir"));
+    }
 
     /// An empty directory with its own prefix for a key pair, removed on drop.
     struct Dir(PathBuf);

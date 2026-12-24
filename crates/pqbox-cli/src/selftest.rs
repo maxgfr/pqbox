@@ -4,6 +4,7 @@
 //! refused, and replays the frozen known answers embedded in the binary (`selftest_kat.json`, the
 //! same bytes as `crates/pqbox-core/tests/vectors/pqbox/kat.json`).
 
+use std::io::{self, Write};
 use std::time::Instant;
 
 use pqbox::{Suite, SuitePolicy, hash, kem, seal, sign};
@@ -42,7 +43,7 @@ struct Outcome {
 }
 
 /// Runs every check and prints the report (text or JSON). Returns whether all of them passed.
-pub fn run(as_json: bool) -> bool {
+pub fn run(as_json: bool, mut out: impl Write) -> io::Result<bool> {
     let mut outcomes = Vec::new();
     for &suite in SUITES {
         let kat = serde_json::from_str::<Value>(kat_for(suite));
@@ -84,30 +85,33 @@ pub fn run(as_json: bool) -> bool {
             "ok": ok,
             "checks": checks,
         });
-        println!("{report}");
+        writeln!(out, "{report}")?;
     } else {
         for o in &outcomes {
             match &o.result {
-                Ok(()) => println!("ok    {:<10} {} ({} ms)", o.suite, o.name, o.micros / 1000),
-                Err(e) => println!("FAIL  {:<10} {}: {e}", o.suite, o.name),
+                Ok(()) => writeln!(out, "ok    {:<10} {} ({} ms)", o.suite, o.name, o.micros / 1000)?,
+                Err(e) => writeln!(out, "FAIL  {:<10} {}: {e}", o.suite, o.name)?,
             }
         }
         let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
         if ok {
-            println!(
+            writeln!(
+                out,
                 "pqbox {} selftest: all {} checks passed",
                 env!("CARGO_PKG_VERSION"),
                 outcomes.len()
-            );
+            )?;
         } else {
-            println!(
+            writeln!(
+                out,
                 "pqbox {} selftest: {failed} of {} checks FAILED",
                 env!("CARGO_PKG_VERSION"),
                 outcomes.len()
-            );
+            )?;
         }
     }
-    ok
+    out.flush()?;
+    Ok(ok)
 }
 
 fn sys_rng() -> UnwrapErr<getrandom::SysRng> {
@@ -328,7 +332,7 @@ mod tests {
 
     #[test]
     fn every_check_passes() {
-        assert!(run(true));
+        assert!(run(true, io::sink()).unwrap());
     }
 
     /// The embedded known answers are the frozen ones, unchanged.
