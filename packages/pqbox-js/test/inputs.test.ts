@@ -149,9 +149,14 @@ describe("byte inputs", () => {
     }
   });
 
-  it("refuses bytes passed in place of the options of every other function", () => {
+  it("rejects malformed options consistently across the public API", () => {
     const aad = text("user-alice");
     const misplaced: Record<string, unknown> = {
+      "null": null,
+      "number": 2,
+      "string": "oops",
+      "map": new Map(),
+      "boolean": false,
       "Uint8Array": aad,
       "empty Uint8Array": new Uint8Array(),
       "Buffer": Buffer.from(aad),
@@ -167,6 +172,8 @@ describe("byte inputs", () => {
       "Buffer.toJSON()": Buffer.from(aad).toJSON(),
     };
     const calls: Record<string, (options: never) => unknown> = {
+      frameSealer: (o) => pqbox.createFrameSealer(key, o),
+      frameOpener: (o) => pqbox.createFrameOpener(key, o),
       kemEncapsulate: (o) => pqbox.kemEncapsulate(kem.publicKey, o),
       kemDecapsulate: (o) => pqbox.kemDecapsulate(kem.secretKey, enc.ciphertext, o),
       sign: (o) => pqbox.sign(signer.secretKey, text("m"), o),
@@ -179,6 +186,34 @@ describe("byte inputs", () => {
     for (const [kind, value] of Object.entries(misplaced))
       for (const [name, f] of Object.entries(calls))
         expect(thrown(() => f(value as never)), `${name}: ${kind}`).toMatchObject({ code: "InvalidParams" });
+  });
+
+  it("reports invalid string arguments before WebAssembly conversion", () => {
+    for (const value of [null, 1, {}, new Uint8Array()] as never[]) {
+      for (const run of [
+        () => pqbox.kemKeygen(value),
+        () => pqbox.signKeygen(value),
+        () => pqbox.hash(key, value),
+        () => pqbox.encrypt(key, key, { algorithm: value }),
+        () => pqbox.passwordVerify("pw", value),
+      ]) expect(thrown(run)).toMatchObject({ code: "InvalidParams" });
+    }
+  });
+
+  it("requires frame options and reads the reception mode once", () => {
+    for (const create of [pqbox.createFrameOpener, pqbox.createFrameSealer])
+      expect(thrown(() => create(key, undefined as never))).toMatchObject({ code: "InvalidParams" });
+    let reads = 0;
+    const opener = pqbox.createFrameOpener(key, {
+      context,
+      get reception() { return ++reads === 1 ? "ordered" as const : "window128" as const; },
+    });
+    const sealer = pqbox.createFrameSealer(key, { context });
+    const first = sealer.seal(text("first"));
+    const second = sealer.seal(text("second"));
+    expect(thrown(() => opener.open(second))).toMatchObject({ code: "Decrypt" });
+    expect(opener.open(first)).toEqual(text("first"));
+    expect(reads).toBe(1);
   });
 
   it("accepts every kind of options object", () => {

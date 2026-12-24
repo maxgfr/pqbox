@@ -161,28 +161,13 @@ function optionalBytes(value: Uint8Array | null | undefined, what: string): Uint
   return value === undefined || value === null ? none : bytes(value, what);
 }
 
-/**
- * Whether bytes were passed where options belong, in any form: a view, an `ArrayBuffer`, an array
- * (even empty), an array-like object of bytes, or what JSON makes of a `Uint8Array`
- * (`{"0":1,"1":2}`) or of a Node.js `Buffer` (`{"type":"Buffer","data":[1,2]}`).
- */
-function holdsBytes(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value)) return true;
-  if (ArrayBuffer.isView(value) || /^\[object (Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value)))
-    return true;
-  const v = value as { 0?: unknown; type?: unknown };
-  return isByte(v[0]) || (v.type === "Buffer" && "data" in v);
-}
-
-/** Refuses bytes passed in place of the options object: they would be ignored without a word. */
-function notBytes<T extends object>(options: T): T {
-  if (holdsBytes(options)) throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
-  return options;
+function stringArg(value: string, name: string): string {
+  if (typeof value !== "string") throw new PqboxError("InvalidParams", `invalid parameter: ${name} must be a string`);
+  return value;
 }
 
 /** Built-in objects that hold a value of their own: they are data, never options. */
-const VALUE_TAG = /^\[object (Blob|File|Map|Set|WeakMap|WeakSet|Promise)\]$/;
+const VALUE_TAG = /^\[object (Blob|File|Map|Set|WeakMap|WeakSet|Promise|ArrayBuffer|SharedArrayBuffer)\]$/;
 
 /**
  * Refuses anything but an options object, where an ignored value changes the result: associated
@@ -195,10 +180,12 @@ function optionsObject<T extends object>(options: T): T {
     typeof options === "object" &&
     options !== null &&
     (tag === "[object Object]" || (Symbol.toStringTag in options && !VALUE_TAG.test(tag)));
-  if (!plain || 0 in options) {
+  // Reject byte inputs even when empty, from another realm or serialized to JSON.
+  if (!plain || Array.isArray(options) || ArrayBuffer.isView(options) || 0 in options ||
+      ("type" in options && options.type === "Buffer" && "data" in options)) {
     throw new PqboxError("InvalidParams", "invalid parameter: options must be an object");
   }
-  return notBytes(options);
+  return options;
 }
 
 /**
@@ -225,7 +212,7 @@ export interface SuiteOptions {
 }
 
 function allowed(options: SuiteOptions): string[] {
-  const list = notBytes(options).allowSuites ?? [];
+  const list = optionsObject(options).allowSuites ?? [];
   const names = Array.isArray(list) ? [...(list as string[])] : [undefined];
   if (!names.every((s) => typeof s === "string")) {
     throw new PqboxError("InvalidParams", "invalid parameter: allowSuites must be an array of suite names");
@@ -252,7 +239,7 @@ export function version(): string {
 
 /** Generates a KEM key pair (`pqbox-paranoid` takes seconds: Classic McEliece key generation). */
 export function kemKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
-  return call(() => wasm.kemKeygen(suite) as KeyPair);
+  return call(() => wasm.kemKeygen(stringArg(suite, "suite")) as KeyPair);
 }
 
 /** Encapsulates a fresh 32-byte shared secret to a KEM public key. */
@@ -269,7 +256,7 @@ export function kemDecapsulate(secretKey: Uint8Array, ciphertext: Uint8Array, op
 
 /** Generates a composite signing key pair. */
 export function signKeygen(suite: Suite = DEFAULT_SUITE): KeyPair {
-  return call(() => wasm.signKeygen(suite) as KeyPair);
+  return call(() => wasm.signKeygen(stringArg(suite, "suite")) as KeyPair);
 }
 
 /** Signs a message with every component of the key's suite. */
@@ -326,13 +313,13 @@ export interface EncryptOptions {
  * limit; prefer it for long-lived keys.
  */
 export function encrypt(key: Uint8Array, plaintext: Uint8Array, options: EncryptOptions = {}): Uint8Array {
-  const { aad, algorithm } = optionsObject(options);
+  const { aad, algorithm = "xchacha20poly1305" } = optionsObject(options);
   return call(() =>
     wasm.encrypt(
       bytes(key, "key"),
       bytes(plaintext, "plaintext"),
       optionalBytes(aad, "aad"),
-      algorithm ?? "xchacha20poly1305",
+      stringArg(algorithm, "algorithm"),
     ),
   );
 }
@@ -383,22 +370,24 @@ function frameCounter(value: bigint): Uint8Array<ArrayBuffer> {
 }
 
 function frameConfig(key: Uint8Array, options: FrameOptions) {
-  const secret = new Uint8Array(bytes(key, "key"));
-  const binding = bytes(options.context, "context");
-  if (secret.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
+  const { context: input, reception, maxPayloadBytes } = optionsObject(options);
+  const material = bytes(key, "key");
+  const binding = bytes(input, "context");
+  if (material.length !== 32) throw new PqboxError("InvalidKey", "frame key must be 32 bytes");
   if (binding.length < 1 || binding.length > 1024)
     throw new PqboxError("InvalidParams", "frame context must be 1..1024 bytes");
-  if (options.reception !== undefined && options.reception !== "ordered" && options.reception !== "window128")
+  if (reception !== undefined && reception !== "ordered" && reception !== "window128")
     throw new PqboxError("InvalidParams", "invalid frame reception mode");
-  const limit = intOption(options.maxPayloadBytes, FRAME_MAX_PAYLOAD, FRAME_MAX_PAYLOAD, "frame payload limit");
+  const limit = intOption(maxPayloadBytes, FRAME_MAX_PAYLOAD, FRAME_MAX_PAYLOAD, "frame payload limit");
   if (limit < 1) throw new PqboxError("InvalidParams", "frame payload limit must be positive");
   const label = utf8.encode("pqbox/v1/frame");
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, binding.length);
   const context = frameConcat(frameConcat(label, length), binding);
+  const secret = new Uint8Array(material);
   let closed = false;
   return {
-    secret, limit, context,
+    secret, limit, reordered: reception === "window128",
     checkOpen() { if (closed) throw new PqboxError("InvalidParams", "frame stream is closed"); },
     close() { secret.fill(0); closed = true; },
     aad(counter: Uint8Array) { return frameConcat(context, counter); },
@@ -426,7 +415,7 @@ export function createFrameSealer(key: Uint8Array, options: FrameOptions) {
 /** Opens authenticated frames, rejecting replays and never advancing on failure. */
 export function createFrameOpener(key: Uint8Array, options: FrameOptions) {
   const c = frameConfig(key, options);
-  const reordered = options.reception === "window128";
+  const reordered = c.reordered;
   const window = 128n;
   const mask = (1n << window) - 1n;
   let highest = -1n;
@@ -507,7 +496,7 @@ export function blake3(data: Uint8Array): Uint8Array {
 
 /** Hashes with a named algorithm (SHA-256 by default). */
 export function hash(data: Uint8Array, algorithm: HashAlgorithm = "sha256"): Uint8Array {
-  return call(() => wasm.hash(bytes(data, "data"), algorithm));
+  return call(() => wasm.hash(bytes(data, "data"), stringArg(algorithm, "algorithm")));
 }
 
 /**
@@ -527,7 +516,7 @@ export interface PasswordHashOptions {
 
 /** Hashes a password with Argon2id; returns a PHC string. Strings are UTF-8 encoded. */
 export function passwordHash(password: string | Uint8Array, options: PasswordHashOptions = {}): string {
-  notBytes(options);
+  optionsObject(options);
   const m = intOption(options.mCost, 65536, U32_MAX, "Argon2 m_cost out of range");
   const t = intOption(options.tCost, 3, U32_MAX, "Argon2 t_cost out of range");
   const p = intOption(options.pCost, 1, U32_MAX, "Argon2 p_cost out of range");
@@ -615,9 +604,9 @@ export function passwordVerify(
   phc: string,
   options: PasswordVerifyOptions = {},
 ): boolean {
-  notBytes(options);
+  optionsObject(options);
   const m = intOption(options.maxMCost, PASSWORD_LIMITS.maxMCost, U32_MAX, "Argon2 maxMCost out of range");
   const t = intOption(options.maxTCost, PASSWORD_LIMITS.maxTCost, U32_MAX, "Argon2 maxTCost out of range");
   const p = intOption(options.maxPCost, PASSWORD_LIMITS.maxPCost, U32_MAX, "Argon2 maxPCost out of range");
-  return call(() => withPassword(password, (pw) => wasm.passwordVerify(pw, phc, m, t, p)));
+  return call(() => withPassword(password, (pw) => wasm.passwordVerify(pw, stringArg(phc, "phc"), m, t, p)));
 }
