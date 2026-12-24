@@ -306,7 +306,7 @@ impl SuitePolicy {
     /// and command-line options that take suite names.
     ///
     /// # Errors
-    /// [`Error::UnknownSuite`] or [`Error::SuiteNotEnabled`] for a name this build cannot use.
+    /// [`Error::InvalidParams`] for an unknown name or [`Error::SuiteNotEnabled`] for a disabled suite.
     pub fn allow_names<'a>(self, names: impl IntoIterator<Item = &'a str>) -> Result<Self> {
         names
             .into_iter()

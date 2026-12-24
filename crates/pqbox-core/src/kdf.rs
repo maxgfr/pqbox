@@ -32,6 +32,9 @@ pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], len: usize) -> Result<Z
 /// # Errors
 /// [`Error::InvalidParams`] when `out` is longer than [`HKDF_MAX_LEN`].
 pub fn hkdf_sha256_into(ikm: &[u8], salt: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<()> {
+    if out.len() > HKDF_MAX_LEN {
+        return Err(Error::InvalidParams("HKDF output too long"));
+    }
     let salt = if salt.is_empty() { None } else { Some(salt) };
     Hkdf::<Sha256>::new(salt, ikm)
         .expand_multi_info(info, out)
@@ -70,13 +73,23 @@ mod tests {
     /// panicked (capacity overflow) and `2^60` aborted the process (allocation failure).
     #[test]
     fn hkdf_rejects_huge_lengths_before_allocating() {
-        for len in [usize::MAX, 1 << 60, 1 << 40, 1 << 31, HKDF_MAX_LEN + 1] {
+        for len in [usize::MAX, 1 << 31, HKDF_MAX_LEN + 1].into_iter().chain(
+            [1u64 << 60, 1u64 << 40]
+                .into_iter()
+                .filter_map(|n| usize::try_from(n).ok()),
+        ) {
             assert_eq!(
                 hkdf_sha256(b"k", b"", b"", len),
                 Err(Error::InvalidParams("HKDF output too long")),
                 "len {len}"
             );
         }
+        let mut out = [0xa5; HKDF_MAX_LEN + 1];
+        assert_eq!(
+            hkdf_sha256_into(b"k", b"", &[], &mut out),
+            Err(Error::InvalidParams("HKDF output too long"))
+        );
+        assert!(out.iter().all(|&b| b == 0xa5));
     }
 
     #[test]

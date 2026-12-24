@@ -7,6 +7,9 @@ use pqbox::aead::{self, Algorithm};
 use pqbox::{Error, hash, kdf};
 use rand_core::UnwrapErr;
 
+#[cfg(feature = "password")]
+mod common;
+
 fn rng() -> UnwrapErr<getrandom::SysRng> {
     UnwrapErr(getrandom::SysRng)
 }
@@ -27,6 +30,27 @@ fn symmetric_primitives_are_always_compiled() {
     let tag = kdf::hmac_sha256(b"key", b"message").unwrap();
     assert!(kdf::hmac_sha256_verify(b"key", b"message", &tag));
     assert!(pqbox::ct_eq(b"same", b"same") && !pqbox::ct_eq(b"same", b"diff"));
+}
+
+#[cfg(feature = "password")]
+#[test]
+fn rejected_password_costs_do_not_consume_randomness() {
+    use common::det_rng::DetRng;
+    use pqbox::password::{self, Params};
+
+    let mut rng = DetRng::new("invalid-cost");
+    let invalid = Params {
+        m_cost: 1,
+        ..Params::default()
+    };
+    assert!(matches!(
+        password::hash_password(b"pw", invalid, &mut rng),
+        Err(Error::InvalidParams(_))
+    ));
+    assert_eq!(
+        password::generate_salt(&mut rng),
+        password::generate_salt(&mut DetRng::new("invalid-cost"))
+    );
 }
 
 #[cfg(feature = "password")]

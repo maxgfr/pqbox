@@ -141,9 +141,9 @@ pub fn hash_password_with_limits<R: Rng + ?Sized>(
     limits: Limits,
     rng: &mut R,
 ) -> Result<String> {
-    let salt: [u8; SALT_LEN] = crate::random(rng);
-    let hash = params
-        .argon2(limits)?
+    let argon = params.argon2(limits)?;
+    let salt = generate_salt(rng);
+    let hash = argon
         .hash_password_with_salt(password, &salt)
         .map_err(|_| Error::InvalidParams("Argon2 hashing failed"))?;
     Ok(hash.to_string())

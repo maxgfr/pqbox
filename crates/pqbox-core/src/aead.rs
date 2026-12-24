@@ -10,7 +10,7 @@
 
 use aes_gcm::Aes256Gcm;
 use chacha20poly1305::XChaCha20Poly1305;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, AeadInOut, KeyInit, Payload, inout::InOutBuf};
 use zeroize::Zeroizing;
 
 use crate::format::{self, Kind, VERSION_2};
@@ -93,7 +93,8 @@ fn key32(key: &[u8]) -> Result<&[u8; KEY_LEN]> {
 /// Encrypts with a fresh random nonce: `header || nonce || ciphertext || tag`.
 ///
 /// # Errors
-/// [`Error::InvalidLength`] when `key` is not 32 bytes.
+/// [`Error::InvalidLength`] when `key` is not 32 bytes, or [`Error::InvalidParams`]
+/// if the message is too long or the output buffer cannot be allocated.
 pub fn encrypt<R: Rng + ?Sized>(
     alg: Algorithm,
     key: &[u8],
@@ -103,11 +104,21 @@ pub fn encrypt<R: Rng + ?Sized>(
 ) -> Result<Vec<u8>> {
     let key = key32(key)?;
     let header = format::Header::current(Kind::AeadCiphertext, alg as u8).to_bytes();
-    let mut nonce = vec![0u8; alg.nonce_len()];
-    rng.fill_bytes(&mut nonce);
-    let full_aad = [&header[..], aad].concat();
-    let ct = encrypt_raw(alg, key, &nonce, &full_aad, plaintext)?;
-    Ok([&header[..], &nonce, &ct].concat())
+    let mut storage = [0u8; XCHACHA_NONCE_LEN];
+    let nonce = storage
+        .get_mut(..alg.nonce_len())
+        .ok_or(Error::InvalidLength("AEAD nonce"))?;
+    rng.fill_bytes(nonce);
+    let full_aad = associated_data(&header, aad);
+    encrypt_prefixed(alg, key, nonce, &full_aad, plaintext, &[&header, nonce])
+}
+
+fn associated_data<'a>(header: &'a [u8], aad: &[u8]) -> std::borrow::Cow<'a, [u8]> {
+    if aad.is_empty() {
+        std::borrow::Cow::Borrowed(header)
+    } else {
+        std::borrow::Cow::Owned([header, aad].concat())
+    }
 }
 
 /// Decrypts the output of [`encrypt`] with the same key and `aad`. The plaintext is zeroized
@@ -125,7 +136,8 @@ pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>
                 return Err(Error::InvalidLength("AEAD ciphertext"));
             }
             let (nonce, ct) = format::take(body, alg.nonce_len(), "AEAD ciphertext")?;
-            let full_aad = [&h.to_bytes()[..], aad].concat();
+            let header = h.to_bytes();
+            let full_aad = associated_data(&header, aad);
             decrypt_raw(alg, key, nonce, &full_aad, ct)
         }
         v => Err(Error::UnsupportedVersion(v)),
@@ -137,23 +149,53 @@ pub fn decrypt(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>
 /// Reusing a nonce with the same key breaks confidentiality and authenticity; prefer [`encrypt`].
 ///
 /// # Errors
-/// [`Error::InvalidLength`] when the nonce has the wrong length.
+/// [`Error::InvalidLength`] when the nonce has the wrong length, or [`Error::InvalidParams`]
+/// if the message is too long or the output buffer cannot be allocated.
 pub fn encrypt_raw(alg: Algorithm, key: &[u8; KEY_LEN], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+    encrypt_prefixed(alg, key, nonce, aad, plaintext, &[])
+}
+
+/// Write the ciphertext directly after the framing bytes. The caller supplies
+/// the same associated data as for raw encryption, independently of framing.
+pub(crate) fn encrypt_prefixed(
+    alg: Algorithm,
+    key: &[u8; KEY_LEN],
+    nonce: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+    prefix: &[&[u8]],
+) -> Result<Vec<u8>> {
     if nonce.len() != alg.nonce_len() {
         return Err(Error::InvalidLength("AEAD nonce"));
     }
-    let payload = Payload { msg: plaintext, aad };
-    let out = match alg {
+    let too_long = Error::InvalidParams("plaintext too long");
+    let size = prefix
+        .iter()
+        .try_fold(plaintext.len(), |n, part| n.checked_add(part.len()))
+        .and_then(|n| n.checked_add(TAG_LEN))
+        .ok_or(too_long)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size).map_err(|_| too_long)?;
+    for part in prefix {
+        out.extend_from_slice(part);
+    }
+    let start = out.len();
+    out.resize(size - TAG_LEN, 0);
+    let body = out.get_mut(start..).ok_or(too_long)?;
+    let buffer = InOutBuf::new(plaintext, body).map_err(|_| too_long)?;
+    let tag = match alg {
         Algorithm::XChaCha20Poly1305 => {
             let n: [u8; XCHACHA_NONCE_LEN] = nonce.try_into().map_err(|_| Error::InvalidLength("AEAD nonce"))?;
-            XChaCha20Poly1305::new(key.into()).encrypt(&n.into(), payload)
+            XChaCha20Poly1305::new(key.into()).encrypt_inout_detached(&n.into(), aad, buffer)
         }
         Algorithm::Aes256Gcm => {
             let n: [u8; AES_GCM_NONCE_LEN] = nonce.try_into().map_err(|_| Error::InvalidLength("AEAD nonce"))?;
-            Aes256Gcm::new(key.into()).encrypt(&n.into(), payload)
+            Aes256Gcm::new(key.into()).encrypt_inout_detached(&n.into(), aad, buffer)
         }
-    };
-    out.map_err(|_| Error::InvalidParams("plaintext too long"))
+    }
+    .map_err(|_| too_long)?;
+    out.extend_from_slice(&tag);
+    Ok(out)
 }
 
 /// Raw AEAD decryption of `ciphertext || tag` with an explicit nonce. The plaintext is zeroized
@@ -192,6 +234,35 @@ mod tests {
     use crate::test_util::rng;
 
     const ALGS: [Algorithm; 2] = [Algorithm::XChaCha20Poly1305, Algorithm::Aes256Gcm];
+
+    #[test]
+    fn framed_encryption_matches_the_allocating_backend_byte_for_byte() {
+        let mut rng = rng();
+        let key = generate_key(&mut rng);
+        for alg in ALGS {
+            for len in [0, 1, 15, 16, 17, 65_537] {
+                let msg = vec![0x42; len];
+                for aad in [b"".as_slice(), b"metadata"] {
+                    let framed = encrypt(alg, &key[..], &msg, aad, &mut rng).unwrap();
+                    let (header, rest) = framed.split_at(HEADER_LEN);
+                    let (nonce, body) = rest.split_at(alg.nonce_len());
+                    let full = [header, aad].concat();
+                    let payload = Payload { msg: &msg, aad: &full };
+                    let expected = match alg {
+                        Algorithm::XChaCha20Poly1305 => {
+                            XChaCha20Poly1305::new((&*key).into()).encrypt(nonce.try_into().unwrap(), payload)
+                        }
+                        Algorithm::Aes256Gcm => {
+                            Aes256Gcm::new((&*key).into()).encrypt(nonce.try_into().unwrap(), payload)
+                        }
+                    }
+                    .unwrap();
+                    assert_eq!(body, expected);
+                    assert_eq!(*decrypt(&key[..], &framed, aad).unwrap(), msg);
+                }
+            }
+        }
+    }
 
     #[test]
     fn round_trip() {

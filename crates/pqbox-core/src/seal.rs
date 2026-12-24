@@ -44,14 +44,21 @@ fn derive_key(ss: &SharedSecret, header: &[u8], ct: &Ciphertext, pk: &PublicKey)
 /// Seals `plaintext` to `recipient`.
 ///
 /// # Errors
-/// Only if the KEM fails, which a parsed public key does not allow.
+/// Propagates encapsulation and key derivation errors. Returns [`Error::InvalidParams`]
+/// if the message is too long or the output buffer cannot be allocated.
 pub fn seal<R: Rng + ?Sized>(recipient: &PublicKey, plaintext: &[u8], rng: &mut R) -> Result<Vec<u8>> {
     let header = Header::current(Kind::SealedBox, recipient.suite().id()).to_bytes();
     let (ct, ss) = recipient.encapsulate(rng)?;
     let key = derive_key(&ss, &header, &ct, recipient)?;
     let nonce: [u8; XCHACHA_NONCE_LEN] = crate::random(rng);
-    let body = aead::encrypt_raw(Algorithm::XChaCha20Poly1305, &key, &nonce, &header, plaintext)?;
-    Ok([&header[..], ct.as_raw(), &nonce, &body].concat())
+    aead::encrypt_prefixed(
+        Algorithm::XChaCha20Poly1305,
+        &key,
+        &nonce,
+        &header,
+        plaintext,
+        &[&header, ct.as_raw(), &nonce],
+    )
 }
 
 /// Opens a box sealed to `recipient`'s public key, accepting only boxes of the
