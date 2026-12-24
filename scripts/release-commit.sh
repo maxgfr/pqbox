@@ -64,8 +64,15 @@ while IFS= read -r context; do
     -f description="Version bump of ${head:0:7}, which passed CI" >/dev/null
 done <<<"$contexts"
 
-# A fast-forward only: fails if the target branch moved since HEAD.
-gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$target" -f sha="$oid" -F force=false >/dev/null
+# A fast-forward only: fails if the target branch moved since HEAD. The ruleset may take a few
+# seconds to see the last status, and refuses the commit until then: tried again for that only.
+for try in 1 2 3 4 5 6; do
+  if gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$target" -f sha="$oid" -F force=false \
+    >/dev/null 2>"$tmp/refused"; then break; fi
+  cat "$tmp/refused" >&2
+  grep -qi "required status check" "$tmp/refused" && [[ $try -lt 6 ]] || exit 1
+  sleep "${RELEASE_RETRY_SECONDS:-5}"
+done
 echo "committed $(jq -r '.data.createCommitOnBranch.commit.url' "$tmp/response.json") to $target"
 
 git fetch --quiet origin "$target"

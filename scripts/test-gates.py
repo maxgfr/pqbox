@@ -127,6 +127,38 @@ esac
                 self.assertEqual(out.returncode, code, out.stdout)
 
 
+class ReleaseCommitTests(Sandbox):
+    def commit(self, refused: int, reason: str) -> tuple[subprocess.CompletedProcess, int]:
+        """Runs scripts/release-commit.sh with a main that refuses the commit so many times."""
+        tries = self.tmp / "tries"
+        tries.write_text("")
+        self.stub("git", '#!/usr/bin/env bash\n[[ "$1" != rev-parse ]] || echo 1111111\n')
+        self.stub("gh", """#!/usr/bin/env bash
+case "$*" in
+  *graphql*) echo '{"data":{"createCommitOnBranch":{"commit":{"oid":"2222222","url":"u"}}}}' ;;
+  *rules/branches*) echo "Rust" ;;
+  *"PATCH "*heads/main*)
+    echo try >> "$TRIES"
+    [[ $(wc -l < "$TRIES") -gt $REFUSED ]] || { echo "$REASON" >&2; exit 1; } ;;
+esac
+""")
+        out = self.run_script(["bash", str(ROOT / "scripts/release-commit.sh"), VERSION], self.tmp,
+                              GITHUB_TOKEN="t", GITHUB_REPOSITORY="o/r", RELEASE_RETRY_SECONDS="0",
+                              TRIES=str(tries), REFUSED=str(refused), REASON=reason)
+        return out, len(tries.read_text().splitlines())
+
+    def test_a_status_the_ruleset_does_not_see_yet_is_waited_for(self):
+        late = 'Required status check "Rust (fmt, clippy, tests)" is expected. (HTTP 422)'
+        out, tries = self.commit(2, late)
+        self.assertEqual((out.returncode, tries), (0, 3), out.stdout)
+        out, tries = self.commit(99, late)
+        self.assertEqual((out.returncode, tries), (1, 6), out.stdout)
+
+    def test_a_main_that_moved_is_not_tried_again(self):
+        out, tries = self.commit(99, "Update is not a fast forward (HTTP 422)")
+        self.assertEqual((out.returncode, tries), (1, 1), out.stdout)
+
+
 class CiTests(Sandbox):
     def fuzz(self, listing: str, runs: int = 500) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Runs the fuzz step; returns the targets that were fuzzed too."""
