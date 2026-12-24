@@ -245,11 +245,11 @@ For everything else, use `pqbox-max`.
   - serialized secret keys, shared secrets, HKDF output and decrypted plaintexts (`open`,
     `aead::decrypt`) are returned in `Zeroizing` buffers, and so are the temporary copies of
     secret bytes that the core allocates or names;
-  - the Python bindings wipe the copies of secret keys, passwords and plaintexts they make to
-    release the GIL; the WebAssembly bindings take secret inputs as owned buffers that are wiped
-    before they are freed, and hand secret outputs to JavaScript straight from zeroizing buffers;
-    the CLI reads inputs and secret keys into zeroizing
-    buffers that it wipes when it grows them;
+  - the Python bindings borrow immutable key and message bytes across GIL release and wipe
+    the Rust password buffers used by Argon2id. The WebAssembly bindings take secret inputs as
+    owned buffers that are wiped before they are freed, and hand secret outputs to JavaScript
+    straight from zeroizing buffers. The CLI reads inputs and secret keys into zeroizing
+    buffers that it wipes when it grows them.
   - `Debug` output of secret types is redacted (tested);
   - secret comparisons use `subtle`.
 

@@ -1,4 +1,4 @@
-//! Python bindings of `pqbox`: every function takes and returns `bytes`; serialized keys,
+//! Python bindings of `pqbox`. Binary inputs and outputs use `bytes`. Serialized keys,
 //! ciphertexts, signatures and sealed boxes carry the `PQB` header.
 #![forbid(unsafe_code)]
 
@@ -32,12 +32,6 @@ fn err(e: Error) -> PyErr {
 
 fn bytes<'py>(py: Python<'py>, b: &[u8]) -> Bound<'py, PyBytes> {
     PyBytes::new(py, b)
-}
-
-/// A copy of secret input (a secret key, a password, a plaintext), made so the work can run
-/// without the GIL, and wiped when dropped. The Python object itself cannot be wiped.
-fn secret(b: &[u8]) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(b.to_vec())
 }
 
 /// A non-negative integer argument of at most `max`. Any Python `int` is accepted: a negative or
@@ -95,17 +89,20 @@ fn kem_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyBytes
     Ok((bytes(py, &pk), bytes(py, &sk)))
 }
 
+// Keep an owned reference to each immutable Python bytes object for the
+// duration of detach. Py<PyBytes>::as_bytes can then borrow across GIL release.
 #[pyfunction]
 #[pyo3(signature = (public_key, *, allow_suites = None))]
 fn kem_encapsulate<'py>(
     py: Python<'py>,
-    public_key: &[u8],
+    public_key: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
-    let (pk, policy) = (public_key.to_vec(), policy(allow_suites)?);
+    let policy = policy(allow_suites)?;
+    let public_key = public_key.as_bytes(py);
     let (ct, ss) = py
         .detach(|| {
-            let pk = kem::PublicKey::from_bytes_with_policy(&pk, policy)?;
+            let pk = kem::PublicKey::from_bytes_with_policy(public_key, policy)?;
             let (ct, ss) = pk.encapsulate(&mut rng())?;
             Ok::<_, Error>((ct.to_bytes(), ss))
         })
@@ -117,15 +114,17 @@ fn kem_encapsulate<'py>(
 #[pyo3(signature = (secret_key, ciphertext, *, allow_suites = None))]
 fn kem_decapsulate<'py>(
     py: Python<'py>,
-    secret_key: &[u8],
-    ciphertext: &[u8],
+    secret_key: Py<PyBytes>,
+    ciphertext: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, ct, policy) = (secret(secret_key), ciphertext.to_vec(), policy(allow_suites)?);
+    let policy = policy(allow_suites)?;
+    let secret_key = secret_key.as_bytes(py);
+    let ciphertext = ciphertext.as_bytes(py);
     let ss = py
         .detach(|| {
-            let sk = kem::SecretKey::from_bytes_with_policy(&sk, policy)?;
-            sk.decapsulate(&kem::Ciphertext::from_bytes_with_policy(&ct, policy)?)
+            let sk = kem::SecretKey::from_bytes_with_policy(secret_key, policy)?;
+            sk.decapsulate(&kem::Ciphertext::from_bytes_with_policy(ciphertext, policy)?)
         })
         .map_err(err)?;
     Ok(bytes(py, ss.as_bytes()))
@@ -148,13 +147,15 @@ fn sign_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyByte
 #[pyo3(signature = (secret_key, message, *, allow_suites = None))]
 fn sign_message<'py>(
     py: Python<'py>,
-    secret_key: &[u8],
-    message: &[u8],
+    secret_key: Py<PyBytes>,
+    message: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, msg, policy) = (secret(secret_key), message.to_vec(), policy(allow_suites)?);
+    let policy = policy(allow_suites)?;
+    let secret_key = secret_key.as_bytes(py);
+    let message = message.as_bytes(py);
     let sig = py
-        .detach(|| sign::SecretKey::from_bytes_with_policy(&sk, policy)?.sign(&msg, &mut rng()))
+        .detach(|| sign::SecretKey::from_bytes_with_policy(secret_key, policy)?.sign(message, &mut rng()))
         .map_err(err)?;
     Ok(bytes(py, &sig.to_bytes()))
 }
@@ -163,16 +164,18 @@ fn sign_message<'py>(
 #[pyo3(signature = (public_key, message, signature, *, allow_suites = None))]
 fn verify(
     py: Python<'_>,
-    public_key: &[u8],
-    message: &[u8],
-    signature: &[u8],
+    public_key: Py<PyBytes>,
+    message: Py<PyBytes>,
+    signature: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<bool> {
-    let (pk, msg, sig) = (public_key.to_vec(), message.to_vec(), signature.to_vec());
     let policy = policy(allow_suites)?;
+    let public_key = public_key.as_bytes(py);
+    let message = message.as_bytes(py);
+    let signature = signature.as_bytes(py);
     let res = py.detach(|| {
-        let pk = sign::PublicKey::from_bytes_with_policy(&pk, policy)?;
-        pk.verify(&msg, &sign::Signature::from_bytes_with_policy(&sig, policy)?)
+        let pk = sign::PublicKey::from_bytes_with_policy(public_key, policy)?;
+        pk.verify(message, &sign::Signature::from_bytes_with_policy(signature, policy)?)
     });
     match res {
         Ok(()) => Ok(true),
@@ -185,13 +188,21 @@ fn verify(
 #[pyo3(signature = (public_key, plaintext, *, allow_suites = None))]
 fn seal<'py>(
     py: Python<'py>,
-    public_key: &[u8],
-    plaintext: &[u8],
+    public_key: Py<PyBytes>,
+    plaintext: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let (pk, pt, policy) = (public_key.to_vec(), secret(plaintext), policy(allow_suites)?);
+    let policy = policy(allow_suites)?;
+    let public_key = public_key.as_bytes(py);
+    let plaintext = plaintext.as_bytes(py);
     let out = py
-        .detach(|| pqbox::seal(&kem::PublicKey::from_bytes_with_policy(&pk, policy)?, &pt, &mut rng()))
+        .detach(|| {
+            pqbox::seal(
+                &kem::PublicKey::from_bytes_with_policy(public_key, policy)?,
+                plaintext,
+                &mut rng(),
+            )
+        })
         .map_err(err)?;
     Ok(bytes(py, &out))
 }
@@ -200,15 +211,17 @@ fn seal<'py>(
 #[pyo3(signature = (secret_key, sealed, *, allow_suites = None))]
 fn open<'py>(
     py: Python<'py>,
-    secret_key: &[u8],
-    sealed: &[u8],
+    secret_key: Py<PyBytes>,
+    sealed: Py<PyBytes>,
     allow_suites: Option<Vec<String>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let (sk, data, policy) = (secret(secret_key), sealed.to_vec(), policy(allow_suites)?);
+    let policy = policy(allow_suites)?;
+    let secret_key = secret_key.as_bytes(py);
+    let sealed = sealed.as_bytes(py);
     let out = py
         .detach(|| {
-            let sk = kem::SecretKey::from_bytes_with_policy(&sk, policy)?;
-            pqbox::open_with_policy(&sk, &data, policy)
+            let sk = kem::SecretKey::from_bytes_with_policy(secret_key, policy)?;
+            pqbox::open_with_policy(&sk, sealed, policy)
         })
         .map_err(err)?;
     Ok(bytes(py, &out))
@@ -362,7 +375,7 @@ fn password_generate_salt<'py>(py: Python<'py>) -> Bound<'py, PyBytes> {
 fn password_derive_key<'py>(
     py: Python<'py>,
     password: Password,
-    salt: &[u8],
+    salt: Py<PyBytes>,
     length: Option<&Bound<'py, PyAny>>,
     m_cost: Option<&Bound<'py, PyAny>>,
     t_cost: Option<&Bound<'py, PyAny>>,
@@ -391,9 +404,9 @@ fn password_derive_key<'py>(
         max_p_cost: cost_arg(max_p_cost, password::MAX_P_COST, "Argon2 max_p_cost out of range")?,
     };
     let pw = password.into_bytes();
-    let salt = salt.to_vec();
+    let salt = salt.as_bytes(py);
     let key = py
-        .detach(|| password::derive_key_with_limits(&pw, &salt, params, limits, length))
+        .detach(|| password::derive_key_with_limits(&pw, salt, params, limits, length))
         .map_err(err)?;
     Ok(bytes(py, key.as_bytes()))
 }
@@ -404,8 +417,26 @@ fn password_derive_key<'py>(
 fn pqbox_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     // Every suite compiled into this build, including explicitly enabled experimental suites.
-    let suites: Vec<&str> = Suite::ALL.iter().map(|s| s.name()).collect();
-    m.add("SUITES", pyo3::types::PyTuple::new(m.py(), suites)?)?;
+    let suites = pyo3::types::PyTuple::new(m.py(), Suite::ALL.iter().map(|s| s.name()))?;
+    // The type aliases in pqbox.pyi are also public imports at runtime.
+    let literal = m.py().import("typing")?.getattr("Literal")?;
+    m.add("Suite", literal.get_item(&suites)?)?;
+    m.add("SUITES", suites)?;
+    m.add(
+        "AeadAlgorithm",
+        literal.get_item((
+            aead::Algorithm::XChaCha20Poly1305.name(),
+            aead::Algorithm::Aes256Gcm.name(),
+        ))?,
+    )?;
+    m.add(
+        "HashAlgorithm",
+        literal.get_item((
+            hash::Algorithm::Sha256.name(),
+            hash::Algorithm::Sha3_256.name(),
+            hash::Algorithm::Blake3.name(),
+        ))?,
+    )?;
     m.add("DEFAULT_SUITE", Suite::default().name())?;
     m.add("HKDF_MAX_LENGTH", kdf::HKDF_MAX_LEN)?;
     m.add("ARGON2_MAX_M_COST", password::MAX_M_COST)?;

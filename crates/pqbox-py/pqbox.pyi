@@ -1,7 +1,7 @@
 """Post-quantum crypto toolkit: hybrid KEMs, sealed boxes, composite signatures, AEAD, KDF,
 hashing and Argon2id, backed by a Rust core.
 
-Every function takes and returns ``bytes``. Serialized keys, ciphertexts, signatures and sealed
+Binary inputs and outputs use ``bytes``. Serialized keys, ciphertexts, signatures and sealed
 boxes start with the ``PQB`` header (magic, format version, object type, suite id).
 
 Suite policy: the functions that read keys, ciphertexts, signatures or sealed boxes accept
@@ -123,11 +123,11 @@ ARGON2_MIN_KEY_LENGTH: Final[int]
 ARGON2_MAX_KEY_LENGTH: Final[int]
 """Longest key :func:`password_derive_key` derives, 64 bytes."""
 
-def hkdf_sha256(ikm: bytes, salt: bytes = b"", info: bytes = b"", length: int = 32) -> bytes:
+def hkdf_sha256(ikm: bytes, salt: bytes = b"", info: bytes = b"", length: Optional[int] = None) -> bytes:
     """HKDF-SHA-256 (RFC 5869).
 
-    ``length`` is an ``int`` from 0 to 8160. Any other value raises ``PqboxError`` (code
-    ``"InvalidParams"``) before anything is allocated; a non-``int`` raises ``TypeError``.
+    ``length`` is an ``int`` from 0 to 8160 or ``None`` for 32 bytes. Out-of-range integers raise
+    ``PqboxError`` (code ``"InvalidParams"``) before allocation. Other types raise ``TypeError``.
     """
 
 def hmac_sha256(key: bytes, message: bytes) -> bytes:
@@ -150,12 +150,13 @@ def hash(data: bytes, algorithm: Union[HashAlgorithm, str] = "sha256") -> bytes:
 
 def password_hash(
     password: Union[bytes, str],
-    m_cost: int = 65536,
-    t_cost: int = 3,
-    p_cost: int = 1,
+    m_cost: Optional[int] = None,
+    t_cost: Optional[int] = None,
+    p_cost: Optional[int] = None,
 ) -> str:
     """Hash a password with Argon2id (memory in KiB) and return a PHC string.
 
+    Defaults are 65536 KiB, 3 passes and 1 lane.
     Costs above the default limits (``ARGON2_MAX_M_COST``, ``ARGON2_MAX_T_COST``,
     ``ARGON2_MAX_P_COST``) raise ``PqboxError`` (``"InvalidParams"``), so every hash made here
     verifies with the default limits.
@@ -165,16 +166,16 @@ def password_verify(
     password: Union[bytes, str],
     phc: str,
     *,
-    max_m_cost: int = 262144,
-    max_t_cost: int = 10,
-    max_p_cost: int = 8,
+    max_m_cost: Optional[int] = None,
+    max_t_cost: Optional[int] = None,
+    max_p_cost: Optional[int] = None,
 ) -> bool:
     """Check a password against an Argon2id PHC string.
 
     Returns ``False`` for a wrong password; raises ``PqboxError`` (``"InvalidPasswordHash"``) for
     a malformed string or one whose costs exceed the limits. The costs are checked before any
-    memory is allocated. Raise the limits only for PHC strings from a trusted source: at the
-    defaults, one verification uses up to 256 MiB and about a second of CPU.
+    memory is allocated. Raise the limits only for PHC strings from a trusted source. With the
+    defaults (262144 KiB, 10 passes and 8 lanes), one verification uses up to 256 MiB.
     """
 
 def password_generate_salt() -> bytes:
@@ -184,19 +185,19 @@ def password_derive_key(
     password: Union[bytes, str],
     salt: bytes,
     *,
-    length: int = 32,
-    m_cost: int = 65536,
-    t_cost: int = 3,
-    p_cost: int = 1,
-    max_m_cost: int = 262144,
-    max_t_cost: int = 10,
-    max_p_cost: int = 8,
+    length: Optional[int] = None,
+    m_cost: Optional[int] = None,
+    t_cost: Optional[int] = None,
+    p_cost: Optional[int] = None,
+    max_m_cost: Optional[int] = None,
+    max_t_cost: Optional[int] = None,
+    max_p_cost: Optional[int] = None,
 ) -> bytes:
     """Derive a key from a password and a stored salt with Argon2id (version 0x13, no secret, no
     associated data): the same inputs always give the same key.
 
     ``salt`` must be at least 16 bytes (use :func:`password_generate_salt` and store it with the
-    data); ``length`` is 16 to 64 bytes. Costs (memory in KiB) default to those of
+    data). ``length`` is 16 to 64 bytes (default 32). Costs (memory in KiB) default to those of
     :func:`password_hash` and are checked against the ``max_*`` limits before any memory is
     allocated; raise the limits only for costs from a trusted source. Anything out of range raises
     ``PqboxError`` (``"InvalidParams"``). Keep keys for different purposes apart with distinct

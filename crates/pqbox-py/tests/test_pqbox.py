@@ -1,15 +1,46 @@
 """Tests of the pqbox Python bindings."""
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import get_args
 
 import pytest
 
 import pqbox
-from pqbox import PqboxError
+from pqbox import AeadAlgorithm, HashAlgorithm, PqboxError, Suite
 
 FAST_SUITES = ["xwing", "pqbox-max", "pqbox-hqc"]
 # Only pqbox-max is accepted by default; most tests exercise every suite on purpose.
 ALL_SUITES = list(pqbox.SUITES)
+
+
+def test_runtime_type_aliases():
+    assert get_args(Suite) == pqbox.SUITES
+    assert get_args(AeadAlgorithm) == ("xchacha20poly1305", "aes256gcm")
+    assert get_args(HashAlgorithm) == ("sha256", "sha3-256", "blake3")
+
+
+def test_shared_immutable_inputs_across_threads():
+    pk, sk = pqbox.kem_keygen()
+    verify_key, signing_key = pqbox.sign_keygen()
+    message = bytes(range(256)) * 256
+
+    def round_trip(index):
+        data = message + bytes([index])
+        opened = pqbox.open(sk, pqbox.seal(pk, data))
+        assert pqbox.verify(verify_key, opened, pqbox.sign(signing_key, data))
+        return opened
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(round_trip, range(8))) == [message + bytes([i]) for i in range(8)]
+
+
+def test_optional_costs_use_defaults():
+    phc = pqbox.password_hash("pw", m_cost=256, t_cost=1, p_cost=None)
+    assert pqbox.password_verify("pw", phc, max_m_cost=None, max_t_cost=None, max_p_cost=None)
+    salt = bytes(16)
+    derived = pqbox.password_derive_key("pw", salt, length=None, m_cost=256, t_cost=1, p_cost=None)
+    assert derived == pqbox.password_derive_key("pw", salt, length=32, m_cost=256, t_cost=1, p_cost=1)
 
 
 def flip(data: bytes, index: int) -> bytes:
