@@ -520,18 +520,18 @@ fn object_info(mut reader: impl Read, file_size: Option<u64>) -> Res<(format::He
         .take(format::HEADER_LEN as u64)
         .read_to_end(&mut prefix)?;
     if prefix.starts_with(&format::MAGIC) {
-        let (header, _) = format::parse(&prefix)?;
+        let header = format::parse(&prefix).map(|(header, _)| header);
         let mut size = prefix.len() as u64;
         // Only regular files have a known size. Virtual files can report zero
         // even after we have read a full header from them.
         if let Some(len) = file_size.filter(|&len| len >= size) {
-            return Ok((header, len));
+            return Ok((header?, len));
         }
         let mut buf = Zeroizing::new(vec![0; 64 * 1024]);
         loop {
             let n = read_chunk(&mut reader, &mut buf)?;
             if n == 0 {
-                return Ok((header, size));
+                return Ok((header?, size));
             }
             size += n as u64;
         }
@@ -712,8 +712,14 @@ fn run(cli: Cli) -> Res<()> {
             let (h, size) = if file.as_os_str() == "-" {
                 object_info(io::stdin().lock(), None)?
             } else {
-                let reader = File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-                let size = reader.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+                let mut reader = File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                // `/dev/fd/N` can be open past its start: only what is left to read counts.
+                let start = io::Seek::stream_position(&mut reader).unwrap_or(0);
+                let size = reader
+                    .metadata()
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map(|m| m.len().saturating_sub(start));
                 object_info(reader, size).map_err(|e| format!("{}: {}", file.display(), e.message))?
             };
             let suite = if h.kind == Kind::AeadCiphertext {
@@ -773,6 +779,10 @@ mod tests {
             assert_eq!(size, data.len() as u64);
             assert!(reader.is_empty());
         }
+        // Also when the header is refused: the program that writes into the pipe must not break.
+        let mut reader = b"PQB\x01\x01\x02body".as_slice();
+        assert!(object_info(&mut reader, None).is_err());
+        assert!(reader.is_empty());
     }
 
     #[test]
