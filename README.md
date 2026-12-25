@@ -141,7 +141,7 @@ To deduplicate or detect replays, use an identifier or a counter inside the sign
 | Purpose | Algorithm | Crate |
 |---|---|---|
 | KEM | ML-KEM-1024 (FIPS 203), in Max, Paranoid and HQC | `libcrux-ml-kem` 0.0.13 (portable build, SIMD code not compiled) |
-| KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.7 |
+| KEM | ML-KEM-768 (FIPS 203), inside X-Wing | `ml-kem` 0.3.8 |
 | KEM | X-Wing (draft-connolly-cfrg-xwing-kem) | `x-wing` 0.1.1 |
 | KEM | HQC-256 (draft, experimental, `suite-hqc`) | `hqc-kem` 0.1.0-rc.3 |
 | KEM | Classic McEliece 8192128 | `classic-mceliece-rust` 3.1.0 |
