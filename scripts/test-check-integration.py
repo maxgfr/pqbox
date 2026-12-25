@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("integration", Path(__file__).with_name("check-integration.py"))
 assert spec and spec.loader
@@ -90,6 +91,15 @@ class LockFileTests(unittest.TestCase):
     def test_all_resolved_versions_are_detected(self):
         data = 'pqbox@^1.0.0:\n  version "1.1.0"\npqbox@^1.3.0:\n  version "1.3.0"\n'
         self.assertEqual(self.parse("yarn.lock", data)["pqbox"], {(1, 1, 0), (1, 3, 0)})
+
+    def test_a_yarn_alias_named_like_the_package_is_another_package(self):
+        for lock in ('"pqbox@npm:other@1.0.0":\n  version "1.0.0"\n', '"pqbox@npm:@scope/pqbox@^1.0.0":\n  version: 1.0.0\n'):
+            with self.subTest(lock=lock):
+                self.assertEqual(self.parse("yarn.lock", lock)["pqbox"], set())
+
+    def test_a_file_name_that_is_not_utf8_does_not_stop_the_check(self):
+        with mock.patch.object(integration.subprocess, "check_output", return_value=b"caf\xe9.txt\0Cargo.lock\0"):
+            self.assertEqual([p.name for p in integration.files(Path("/repo"))], ["caf\udce9.txt", "Cargo.lock"])
 
     def test_scope_is_not_a_same_named_unscoped_package(self):
         data = json.dumps({"packages": {"node_modules/@other/pqbox": {"version": "1.3.0"}}})

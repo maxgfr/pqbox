@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,7 +41,8 @@ def version(value: str) -> tuple[int, int, int] | None:
 
 def files(root: Path) -> list[Path]:
     tracked = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"])
-    return [root / p.decode("utf-8") for p in tracked.split(b"\0") if p]
+    # A file name can hold any byte: one that is not UTF-8 is not a lockfile, and must not stop the check.
+    return [root / os.fsdecode(p) for p in tracked.split(b"\0") if p]
 
 
 def add_version(results: dict[str, set[tuple[int, int, int]]], name: str, value: object) -> None:
@@ -145,7 +147,12 @@ def yarn_versions(data: str, results: dict[str, set[tuple[int, int, int]]]) -> N
             for descriptor in header.split(","):
                 descriptor = descriptor.strip().strip('"\'')
                 for name in results:
-                    if descriptor.startswith(name + "@") or f"@npm:{name}@" in descriptor + "@":
+                    # `alias@npm:package@range` installs the package, whatever the alias is called.
+                    alias = re.match(r"^.+?@npm:(@?[^@]+)@", descriptor + "@")
+                    if alias and not re.match(r"^[\d^~<>=*]", alias[1]):
+                        if alias[1] == name:
+                            descriptors.add(name)
+                    elif descriptor.startswith(name + "@"):
                         descriptors.add(name)
             continue
         if line.startswith("  ") and not line.startswith("   "):
