@@ -1,5 +1,7 @@
 """Tests of the pqbox Python bindings."""
 
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import get_args
@@ -409,3 +411,19 @@ def test_password_derive_key_argument_checks():
     assert len(key) == 32
     with pytest.raises(TypeError):
         pqbox.password_derive_key("pw", salt, length="32")
+
+
+@pytest.mark.parametrize("suite", ALL_SUITES)
+def test_key_generation_on_a_small_thread_stack(suite):
+    # 1 MiB is what CPython gives its threads on musl. An overflow kills the process, so this runs in another one.
+    code = f"""
+import threading, pqbox
+threading.stack_size(1 << 20)
+sizes = []
+def generate():
+    sizes.append([len(k) for f in (pqbox.kem_keygen, pqbox.sign_keygen) for k in f({suite!r})])
+t = threading.Thread(target=generate); t.start(); t.join()
+assert len(sizes) == 1
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, (done.returncode, done.stderr)

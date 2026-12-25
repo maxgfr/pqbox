@@ -667,6 +667,19 @@ impl<R: Rng + ?Sized> rand_core_06::RngCore for Rng06<'_, R> {
 #[cfg(feature = "paranoid")]
 impl<R: Rng + ?Sized> rand_core_06::CryptoRng for Rng06<'_, R> {}
 
+/// Classic McEliece key generation, which works on almost 2 MiB of stack. It is never inlined:
+/// inside [`SecretKey::generate`] its stack frame would be reserved for every other suite too.
+#[cfg(feature = "paranoid")]
+#[inline(never)]
+fn mceliece_keypair<R: Rng + ?Sized>(
+    rng: &mut R,
+) -> (
+    classic_mceliece_rust::PublicKey<'static>,
+    classic_mceliece_rust::SecretKey<'static>,
+) {
+    classic_mceliece_rust::keypair_boxed(&mut Rng06(rng))
+}
+
 /// Expands an ML-KEM-1024 seed `d ‖ z` (FIPS 203 `ML-KEM.KeyGen_internal`) into the
 /// decapsulation key and the bytes of the encapsulation key.
 #[cfg(feature = "suite-max")]
@@ -686,8 +699,9 @@ impl SecretKey {
     /// Generates a fresh key of `suite`.
     ///
     /// `pqbox-paranoid` key generation runs Classic McEliece key generation, which takes
-    /// hundreds of milliseconds, allocates a 1.3 MB public key and needs a few MiB of stack (more
-    /// than the 2 MiB of a default spawned thread in some builds).
+    /// hundreds of milliseconds, allocates a 1.3 MB public key and works on almost 2 MiB of stack:
+    /// call it on a thread of 8 MiB ([`std::thread::Builder::stack_size`]), since a smaller stack
+    /// aborts the process. The other suites run on small stacks.
     ///
     /// # Errors
     /// Never in practice; kept fallible so that every suite shares one signature.
@@ -719,7 +733,7 @@ impl SecretKey {
             Suite::Paranoid => {
                 let seed = Zeroizing::new(crate::random::<MLKEM_SEED_LEN, R>(rng));
                 let ec = <p384::SecretKey as Generate>::generate_from_rng(rng);
-                let (mce_public, mce_secret) = classic_mceliece_rust::keypair_boxed(&mut Rng06(rng));
+                let (mce_public, mce_secret) = mceliece_keypair(rng);
                 let ec_bytes = Zeroizing::new(ec.to_bytes());
                 let public = [
                     mlkem_keypair(&seed[..])?.1,

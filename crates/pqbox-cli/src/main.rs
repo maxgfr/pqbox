@@ -548,6 +548,20 @@ fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Classic McEliece key generation works on almost 2 MiB of stack, more than the main thread has
+/// on Windows (1 MiB): it runs on a thread of its own.
+fn generate_kem(suite: Suite) -> Res<kem::SecretKey> {
+    if suite.name() != "pqbox-paranoid" {
+        return Ok(kem::SecretKey::generate(suite, &mut rng())?);
+    }
+    let generated = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || kem::SecretKey::generate(suite, &mut rng()))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    Ok(generated?)
+}
+
 fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res<()> {
     let suite = Suite::from_name(suite)?;
     let pub_path = with_ext(out, "pub");
@@ -561,7 +575,7 @@ fn keygen(kind: KeyType, suite: &str, out: &Path, raw: bool, force: bool) -> Res
     }
     let (public, secret) = match kind {
         KeyType::Kem => {
-            let sk = kem::SecretKey::generate(suite, &mut rng())?;
+            let sk = generate_kem(suite)?;
             (sk.public_key().to_bytes(), sk.to_bytes())
         }
         KeyType::Sign => {

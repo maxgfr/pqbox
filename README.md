@@ -48,9 +48,11 @@ Key generation takes the suite by name and needs no policy.
 `slh-dsa` 0.2.0, a pre-1.0 crate that has not been audited. The Rust crates compile it only with the `paranoid`
 cargo feature, off by default (`cargo add pqbox --features paranoid`,
 `cargo install --locked pqbox-cli --features paranoid`); without it, paranoid objects are refused with
-`SuiteNotEnabled`. The Python wheels and the npm package include it: it adds about 66 KB to a
-wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the WebAssembly module (801 KB to 868 KB
-before wasm-bindgen). The other suites and Argon2id have cargo features too, on by default: see
+`SuiteNotEnabled`. In Rust, generate a paranoid KEM key on a thread with 8 MiB of stack
+(`std::thread::Builder::stack_size`): Classic McEliece works on almost 2 MiB, and a smaller stack aborts
+the process. The Python package and the CLI do it themselves. The Python wheels and the npm package
+include it: it adds about 66 KB to a wheel (542 KB to 608 KB, macOS arm64) and about 67 KB to the
+WebAssembly module (801 KB to 868 KB before wasm-bindgen). The other suites and Argon2id have cargo features too, on by default: see
 [Choosing features](#choosing-features).
 
 **The `suite-hqc` feature.** HQC was [selected by NIST in 2025](https://csrc.nist.gov/news/2025/hqc-announced-as-a-4th-round-selection) as a second, code-based KEM

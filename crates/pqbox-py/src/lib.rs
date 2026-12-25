@@ -76,14 +76,33 @@ impl Password {
     }
 }
 
+/// Runs `f` on a thread of its own with 8 MiB of stack. Classic McEliece key generation works on
+/// almost 2 MiB, and overflowing the stack of a Python thread, 1 MiB on some systems, kills the
+/// whole process.
+fn on_large_stack<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(f)
+        .map_err(|_| Error::InvalidParams("no thread available for key generation"))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[pyfunction]
 #[pyo3(signature = (suite = "pqbox-max"))]
 fn kem_keygen<'py>(py: Python<'py>, suite: &str) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
     let s = self::suite(suite)?;
+    let generate = move || {
+        let sk = kem::SecretKey::generate(s, &mut rng())?;
+        Ok::<_, Error>((sk.public_key().to_bytes(), sk.to_bytes()))
+    };
     let (pk, sk) = py
         .detach(|| {
-            let sk = kem::SecretKey::generate(s, &mut rng())?;
-            Ok::<_, Error>((sk.public_key().to_bytes(), sk.to_bytes()))
+            if s.name() == "pqbox-paranoid" {
+                on_large_stack(generate)
+            } else {
+                generate()
+            }
         })
         .map_err(err)?;
     Ok((bytes(py, &pk), bytes(py, &sk)))
