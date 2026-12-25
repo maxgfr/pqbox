@@ -210,14 +210,16 @@ one releases a new pqbox, whose crates pin their dependencies exactly; the other
 `ci` commits that release nothing.
 
 [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) enables auto-merge
-(squash) on every Dependabot pull request, breaking ones included: minor bumps of 0.x crates
-(breaking under Cargo's rules, which covers most RustCrypto crates), 0.0.x bumps (libcrux),
-majors and pre-releases. CI is the gate: the ruleset "main: CI must pass" holds the merge until
+(squash) on the Dependabot pull requests whose updates are all compatible. The others get the
+`needs-review` label and wait for a human, because passing tests do not prove that a cryptographic
+change is right: minor bumps of 0.x crates (breaking under Cargo's rules, which covers most
+RustCrypto crates), 0.0.x bumps (libcrux), majors, pre-releases, and any update whose metadata does
+not say what kind it is. CI is the gate for the rest: the ruleset "main: CI must pass" holds the merge until
 every required job passes (tests with and without the suite features, interop, fuzzing,
 cargo-audit, cargo-deny, and no benchmark more than 10% slower in instructions than on `main`),
 so a bump that breaks the API, a test or performance stays open with a red CI (the workflow
 refuses to enable auto-merge if `main` requires no check, since `gh pr merge --auto` would then
-merge at once). Only an update whose metadata has no new version gets the `needs-review` label.
+merge at once).
 The three-day delay is mandatory, security updates included: on top of Dependabot's cooldown, the
 workflow enables auto-merge only once every new version was published at least 72 hours earlier
 on its registry (crates.io, npm, PyPI, or the GitHub release of an action); a younger or undated

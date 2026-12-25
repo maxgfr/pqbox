@@ -1,5 +1,6 @@
-# Dependency updates (replaces Renovate). .github/workflows/dependabot-automerge.yml merges every
-# update, breaking ones included, once CI is green and every new version is three days old.
+# Dependency updates (replaces Renovate). .github/workflows/dependabot-automerge.yml merges the
+# compatible updates once CI is green and every new version is three days old; breaking ones and
+# pre-releases wait for a review.
 #
 # Commit messages are conventional: runtime Rust dependencies are `fix(deps)`, so that
 # semantic-release publishes a new pqbox (the crates pin them exactly, and the wheels, the npm
@@ -64,7 +65,7 @@ updates:
           - crypto-common
       # Cryspen's libcrux: libcrux-ml-kem (ML-KEM-1024 in pqbox), the crates it pins exactly, and
       # libcrux-ml-dsa of the backend comparison, kept on the same release. Every 0.0.x bump is
-      # breaking: it merges on its own only if CI passes unchanged.
+      # breaking: it waits for a review.
       libcrux:
         patterns:
           - libcrux-*

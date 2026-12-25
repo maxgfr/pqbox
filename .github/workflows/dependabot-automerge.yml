@@ -1,12 +1,14 @@
 name: Dependabot auto-merge
 
-# Enables auto-merge (squash) on every Dependabot pull request: patches, minors, majors, breaking
-# bumps of 0.x and 0.0.x crates (most RustCrypto crates, libcrux) and pre-releases alike. CI is
+# Enables auto-merge (squash) on the Dependabot pull requests whose updates are all compatible:
+# patches, minors of a 1.x and later. What may change behaviour gets the needs-review label and waits
+# for a human, since tests alone do not show that a cryptographic library still does the right thing:
+# majors, minors of a 0.x crate and any 0.0.x bump (breaking under Cargo's rules: most RustCrypto
+# crates, libcrux), pre-releases, and updates of a kind fetch-metadata cannot tell. For the rest, CI is
 # the gate: the ruleset on main holds the merge until every required check passes (tests with and
 # without the suite features, interop across Rust, Python and JavaScript, fuzzing, cargo-audit,
 # cargo-deny, and no benchmark running more than 10% more instructions than on main). A bump that
-# breaks the API or a test, or regresses, stays open with a red CI. Only an update fetch-metadata
-# cannot read (no new version) gets the needs-review label and waits for a human.
+# breaks the API or a test, or regresses, stays open with a red CI.
 #
 # The three-day delay is mandatory, security updates included: on top of Dependabot's own
 # cooldown (dependabot.yml), auto-merge is enabled only once every new version was published at
@@ -53,19 +55,21 @@ jobs:
         env:
           DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
-          # Prints one line per dependency, "merge" or "review", with the kind of update. Every
-          # kind merges once CI passes; the kind is only logged.
+          # Prints one line per dependency, "merge" or "review", with the kind of update. One
+          # "review" holds the whole pull request.
           verdicts=$(jq -r '
             def prerelease: (. // "" | test("-"));
             def zero_zero: (. // "" | ltrimstr("v") | split(".") | .[0] == "0" and .[1] == "0");
             def zero: (. // "" | ltrimstr("v") | split(".") | .[0] == "0");
             .[] | . as $d
             | (if ($d.newVersion // "") == "" then "review (no new version in the metadata)"
-               elif ($d.newVersion | prerelease) or ($d.prevVersion | prerelease) then "merge (pre-release)"
-               elif $d.packageEcosystem == "cargo" and ($d.prevVersion | zero_zero) then "merge (0.0.x: breaking)"
+               elif ($d.newVersion | prerelease) or ($d.prevVersion | prerelease) then "review (pre-release)"
+               elif $d.packageEcosystem == "cargo" and ($d.prevVersion | zero_zero) then "review (0.0.x: breaking)"
                elif $d.updateType == "version-update:semver-minor" and $d.packageEcosystem == "cargo"
-                 and ($d.prevVersion | zero) then "merge (minor of a 0.x crate: breaking)"
-               else "merge (\($d.updateType // "unknown update type" | ltrimstr("version-update:")))" end)
+                 and ($d.prevVersion | zero) then "review (minor of a 0.x crate: breaking)"
+               elif $d.updateType == "version-update:semver-minor" or $d.updateType == "version-update:semver-patch"
+                 then "merge (\($d.updateType | ltrimstr("version-update:")))"
+               else "review (\($d.updateType // "unknown update type" | ltrimstr("version-update:")))" end)
             | "\(.) \($d.packageEcosystem) \($d.dependencyName) \($d.prevVersion // "?") -> \($d.newVersion // "?")"
           ' <<<"$DEPENDENCIES")
           echo "$verdicts"
